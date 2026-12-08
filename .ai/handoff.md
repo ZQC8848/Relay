@@ -25,11 +25,15 @@ document, then start P1.
 
 ## In flight / undecided
 
+- Discord setup is one account, one bot, three private channels (decided 2026-12-08). The
+  channel identifies the member. A non-owner click is tested with a constructed interaction,
+  not a second human account; say so in the report. The owner still has to create the bot.
+
 - Long approvals: Hermes parks a run for `approvals.timeout` seconds only. Proposed: the hub
   holds the task at input-required and starts a new Liaison run with the grant when the
   owner answers. Not yet written into the design document.
 
-- Which model the Liaisons use (A3 used NVIDIA NIM with a working key).
+- Liaison model is DeepSeek (decided 2026-12-08). Open: through NIM (`deepseek-ai/deepseek-v4.1-flash`, existing A3 key) or DeepSeek's own API (new key).
 - Which GCP project hosts the capstone and how much education credit remains (S3 ran in `csci599-a3-f0kqlf`).
 - Piazza: local versus Google Cloud for the final project.
 - Assignment 4 due date is not in the syllabus or Lecture 27.
