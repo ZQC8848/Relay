@@ -21,7 +21,7 @@ def main() -> None:
         if len(config.hermes_key) < 16 or len(config.internal_key) < 16:
             raise SystemExit("LIAISON_BACKEND=hermes needs API_SERVER_KEY and RELAY_INTERNAL_KEY, 16 characters or more each")
         agent = HermesAgent(config.hermes_url, config.hermes_key)
-    spokesperson = Spokesperson(config.owner, SessionStore(config.store_dir), Repo(config.repo_dir), make_model(config.model), clock, agent)
+    spokesperson = Spokesperson(config.owner, SessionStore(config.store_dir), Repo(config.repo_dir), make_model(config.model), clock, agent, config.policy)
     uvicorn.run(build_app(config, spokesperson), host="0.0.0.0", port=config.port, log_level="warning")
 
 

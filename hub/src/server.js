@@ -9,6 +9,8 @@
 //   PIPELINE_OFF  comma-separated policy stages to skip, for ablation runs: acl, limits, ratelimit, screen, redact
 //   LIAISON_AUTH  google-id-token when Liaisons run on Cloud Run and accept only the hub's service account
 //   APPROVAL_TTL_HOURS  how long a task waits for its owner's approval before it is rejected (default 72)
+//   DISCORD_BOT_TOKEN   the bot that posts approval requests (Secret Manager). Without it nothing is sent
+//   DISCORD_PUBLIC_KEY  the Discord application's public key (hex). Without it POST /discord/interactions does not exist
 import http from 'node:http';
 import { createApp } from './app.js';
 import { FirestoreStore, MemoryStore } from './store.js';
@@ -26,6 +28,7 @@ const app = createApp(store, {
   pipelineOff,
   publicUrl: process.env.PUBLIC_URL?.replace(/\/$/, ''),
   approvalTtlHours: Number(process.env.APPROVAL_TTL_HOURS) || undefined,
+  discord: { botToken: process.env.DISCORD_BOT_TOKEN, publicKey: process.env.DISCORD_PUBLIC_KEY },
 });
 const port = Number(process.env.PORT || 8080);
 http.createServer(app).listen(port, () => console.log(`hub listening on :${port} (store: ${process.env.STORE || 'firestore'}${clock.controllable ? ', demo clock' : ''}${pipelineOff.length ? `, pipeline off: ${pipelineOff.join(',')}` : ''})`));

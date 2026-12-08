@@ -11,14 +11,15 @@ The model never decides what is true about the repository and never has the last
 its own citations. An answer whose citations cannot be confirmed is retried once and then
 withheld.
 
-Disclosure in this stage is one rule: a raw transcript is shared only with the owner's
-grant. The Liaison never waits for that grant itself. It ends the run asking for it; the
-hub holds the task, and when the owner has decided the hub starts a new run that carries
-the decision.
+Before any of that, the owner's disclosure policy rules on the question (policy.py):
+answer, ask the owner, or refuse. The Liaison never waits for the owner itself. It ends the
+run asking; the hub holds the task, and when the owner has decided the hub starts a new run
+that carries the decision.
 """
 import re
 from dataclasses import dataclass, field
 
+from . import policy as disclosure
 from .clock import Clock
 from .model import Model
 from .retrieval import citations as citation_check
@@ -28,8 +29,14 @@ from .retrieval.ladder import climb, search_rung
 from .retrieval.repo import Repo
 from .store import SessionStore
 
-RAW_SCOPE = "raw-transcript"
-_RAW = re.compile(r"\b(?:raw|full|entire|verbatim)\b[^.?!]{0,40}\b(?:transcripts?|session logs?|logs?)\b|\btranscripts?\b", re.I)
+RAW_SCOPE = "raw-sessions"
+_ASKS = {
+    "raw-sessions": "share {owner}'s raw session transcript with the asker",
+    "unknown": "answer a question that is outside what {owner}'s policy covers",
+    "decisions": "tell the asker what {owner} decided or built",
+    "code-rationale": "tell the asker why {owner} did something the way they did",
+    "status": "tell the asker what {owner} is working on",
+}
 MAX_ATTEMPTS = 2
 
 
@@ -37,6 +44,15 @@ MAX_ATTEMPTS = 2
 class ApprovalNeeded:
     scope: str
     reason: str
+    trace: list[dict] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class Refused:
+    """Declined by policy, or by the owner. Nothing was looked up."""
+    scope: str
+    reason: str
+    trace: list[dict] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -74,7 +90,8 @@ def _key(citation: dict) -> tuple:
 
 
 class Spokesperson:
-    def __init__(self, owner: str, store: SessionStore, repo: Repo, model: Model, clock: Clock, agent=None) -> None:
+    def __init__(self, owner: str, store: SessionStore, repo: Repo, model: Model, clock: Clock, agent=None, preset: str = "default") -> None:
+        self.preset = preset  # used when the hub sends no policy
         # `agent` is a HermesAgent. With one, the agent searches and writes the draft; without,
         # the ladder climbs on its own and `model` writes it. Checking and labelling are the same.
         self.agent = agent
@@ -94,20 +111,30 @@ class Spokesperson:
             done.append(session)
         return done
 
-    async def answer(self, question: str, decision: dict | None = None) -> Answer | ApprovalNeeded:
-        """`decision` is the owner's ruling as relayed by the hub: {"kind": "grant"|"deny", "scope": ...}."""
-        wants_raw = bool(_RAW.search(question))
-        granted = bool(decision) and decision.get("kind") == "grant" and decision.get("scope") == RAW_SCOPE
-        if wants_raw and decision is None:
-            return ApprovalNeeded(RAW_SCOPE, f"share {self.owner}'s raw session transcript with the asker")
-        withheld = [RAW_SCOPE] if wants_raw and not granted else []
+    async def answer(self, question: str, decision: dict | None = None, policy: dict | None = None) -> "Answer | ApprovalNeeded | Refused":
+        """`decision` is the owner's ruling as relayed by the hub: {"kind": "grant"|"deny", "scope": ...}.
+        `policy` is the owner's disclosure policy, also from the hub: {"preset": ..., "allow": [...]}."""
+        policy_ruling = await disclosure.rule_on(question, disclosure.normalize(policy, self.preset), self.model, decision)
+        wants_raw = policy_ruling.scope == RAW_SCOPE
+        if policy_ruling.handling == disclosure.APPROVE:
+            return ApprovalNeeded(policy_ruling.scope, _ASKS[policy_ruling.scope].format(owner=self.owner), [policy_ruling.trace()])
+        # A denied transcript still leaves the question, which is answered without it. Any
+        # other refusal ends here.
+        denied_raw = wants_raw and bool(decision) and decision.get("kind") == "deny"
+        if policy_ruling.handling == disclosure.REFUSE and not denied_raw:
+            why = (f"{self.owner} declined to share this." if decision and policy_ruling.scope != "secrets" else
+                   "I do not share credentials or personal data." if policy_ruling.scope == "secrets" else f"{self.owner}'s policy does not allow me to answer this.")
+            return Refused(policy_ruling.scope, why, [policy_ruling.trace()])
+        granted = wants_raw and policy_ruling.handling == disclosure.AUTO
+        withheld = [RAW_SCOPE] if denied_raw else []
 
         await self.summarize_idle()
         as_of = self.store.last_sync() or await self.clock.now()
         if self.agent:
-            evidence, trace = [], []
+            evidence, trace = [], [policy_ruling.trace()]
         else:
             evidence, trace = await climb(question, self.owner, self.store, self.repo, self.model)
+            trace = [policy_ruling.trace(), *trace]
             if not evidence:
                 return Answer(f"I have no record of {self.owner} working on that.", "unknown", [], as_of, "low", withheld, trace)
 

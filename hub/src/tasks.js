@@ -18,7 +18,7 @@ export function canMove(from, to) {
 export function createTasks(store, clock) {
   const path = (wsId, id) => `workspaces/${wsId}/tasks/${id}`;
   return {
-    async create(wsId, { from, to, message, hops }) {
+    async create(wsId, { from, to, message, hops, urgent = false }) {
       const id = newId();
       const contextId = message.contextId || newId();
       const at = clock.iso();
@@ -38,6 +38,7 @@ export function createTasks(store, clock) {
         history: [{ ...message, contextId, taskId: id }],
         artifacts: [],
         dispatch: { attempts: 0 },
+        ...(urgent ? { urgent: true } : {}),
       };
       await store.set(path(wsId, id), task);
       return task;

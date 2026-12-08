@@ -30,30 +30,7 @@ class Model(Protocol):
     async def sufficient(self, question: str, evidence: list[dict]) -> bool: ...
     async def compose(self, owner: str, question: str, evidence: list[dict], problems: list[str]) -> dict: ...
     async def supports(self, question: str, claim: str, commit: dict) -> bool: ...
-
-
-class MockModel:
-    name = "mock"
-
-    async def summarize(self, owner: str, turns: list[dict]) -> dict:
-        """Extractive: every item is a sentence somebody wrote, with the turn it came from."""
-        out: dict = {"goal": None, "decisions": [], "changes": [], "open": []}
-        for t in turns:
-            if t["role"] == "user" and out["goal"] is None and t["text"].strip():
-                out["goal"] = {"text": (sentences(t["text"]) or [t["text"].strip()])[0][:300], "turn": t["turn"]}
-            for s in sentences(t["text"]):
-                # Undecided wins: "we could switch later" is an open item, not a decision.
-                if _OPEN.search(s):
-                    out["open"].append({"text": s[:300], "turn": t["turn"]})
-                elif _DECISION.search(s):
-                    out["decisions"].append({"text": s[:300], "turn": t["turn"]})
-            for tool in t.get("tools", []):
-                if _CHANGE.search(tool):
-                    out["changes"].append({"text": tool[:300], "turn": t["turn"]})
-        return out
-
-    async def compose(self, owner: str, question: str, evidence: list[dict], problems: list[str]) -> dict: ...
-    async def supports(self, question: str, claim: str, commit: dict) -> bool: ...
+    async def scope(self, question: str) -> str | None: ...
 
 
 class MockModel:
@@ -88,6 +65,10 @@ class MockModel:
         subject = terms(commit["subject"])
         shared = subject & (terms(question) | terms(claim))
         return len(shared) >= 2 and len(shared) / max(1, len(subject)) >= 0.5
+
+    async def scope(self, question: str) -> str | None:
+        """No second opinion: the rules in policy.py stand."""
+        return None
 
 
 def _cite(e: dict) -> dict:

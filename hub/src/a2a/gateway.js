@@ -6,15 +6,20 @@
 // A new message runs the inbound pipeline, becomes a stored task, and is dispatched to the
 // target's Liaison (stage 7, route). The Liaison's reply is redacted (stage 8) and mapped
 // onto the hub's task. A task that needs its owner's approval waits here, in the hub, until
-// the owner decides through the approvals API; see .ai/decisions/hub-owns-tasks.md.
+// the owner decides through the approvals API or a Discord button; see
+// .ai/decisions/hub-owns-tasks.md. What the Liaison may answer without asking is the
+// owner's disclosure policy (../policy.js), which rides along with every dispatch.
 import { Err, RpcError, State, TERMINAL, agentMessage, messageText, newId, rpcError, rpcResult, wireTask } from './protocol.js';
 import { buildCard } from './cards.js';
 import { runInbound } from '../pipeline/index.js';
 import { redactParts } from '../pipeline/redact.js';
+import { NEVER, SCOPES } from '../policy.js';
 
 const DEFAULTS = { approvalTtlHours: 72, taskTtlHours: 72 };
 
-export function createGateway({ store, clock, audit, tasks, config, sendToLiaison }) {
+const QUIET = { enabled: false, approval: async () => false, asker: async () => false };
+
+export function createGateway({ store, clock, audit, tasks, config, sendToLiaison, policies, notify = QUIET }) {
   const settings = { ...DEFAULTS, ...config };
   const liaisonOf = (wsId, memberId) => store.get(`workspaces/${wsId}/liaisons/${memberId}`);
 
@@ -43,6 +48,7 @@ export function createGateway({ store, clock, audit, tasks, config, sendToLiaiso
       taskId: task.id,
       hops: task.hops,
       from: { id: task.from, name: task.fromName, kind: task.fromKind },
+      policy: await policies.forAsker(wsId, task.to, task.from),
       ...(decided ? { decision: { kind: decided.state === 'approved' ? 'grant' : 'deny', scope: decided.scope, approvalId: decided.id } } : {}),
       ...(userTexts.length > 1 ? { followUps: userTexts.slice(1) } : {}),
     };
@@ -84,12 +90,19 @@ export function createGateway({ store, clock, audit, tasks, config, sendToLiaiso
         } else {
           const approval = { id: newId(), scope: ask.scope.slice(0, 80), reason: String(ask.reason || text).slice(0, 300), state: 'pending', requestedAt: clock.iso(), expiresAt: new Date(clock.now() + settings.approvalTtlHours * 3_600_000).toISOString() };
           await tasks.move(wsId, task, State.INPUT_REQUIRED, { approval, inputKind: 'approval', statusMessage: agentMessage(task, `Waiting for ${task.toName} to approve: ${approval.reason}`) });
-          await audit.record(wsId, { type: 'approval', verdict: 'pending', taskId: task.id, from: task.from, to: task.to, scope: approval.scope, expiresAt: approval.expiresAt });
+          await audit.record(wsId, { type: 'approval', verdict: 'pending', taskId: task.id, from: task.from, to: task.to, scope: approval.scope, expiresAt: approval.expiresAt, ...(task.urgent ? { urgent: true } : {}) });
+          // Urgent requests reach the owner now. The rest wait for the next digest.
+          if (task.urgent && (await notify.approval(wsId, task))) {
+            task.approval.notifiedAt = clock.iso();
+            await tasks.save(wsId, task);
+          }
         }
       } else {
         await tasks.move(wsId, task, State.INPUT_REQUIRED, { inputKind: 'clarification', statusMessage: agentMessage(task, text || 'More information is needed.') });
       }
     } else if (state === State.REJECTED) {
+      const refused = said?.metadata?.relay?.refusal?.scope;
+      if (typeof refused === 'string') await audit.record(wsId, { type: 'policy', verdict: 'refuse', taskId: task.id, from: task.from, to: task.to, scope: refused.slice(0, 80) });
       await tasks.move(wsId, task, State.REJECTED, { statusMessage: agentMessage(task, text || 'The Liaison declined this request.') });
     } else {
       await tasks.move(wsId, task, State.FAILED, { statusMessage: agentMessage(task, text || `The Liaison did not finish (${state || 'no state'}).`) });
@@ -123,7 +136,10 @@ export function createGateway({ store, clock, audit, tasks, config, sendToLiaiso
     if (message.metadata && !Object.keys(message.metadata).length) delete message.metadata;
 
     if (!task) {
-      task = await tasks.create(wsId, { from: ctx.from, to: t.member, message, hops: ctx.hops });
+      // The asker may mark a question urgent; it changes when the owner hears of an approval
+      // request, nothing else.
+      const urgent = m.metadata?.urgent === true;
+      task = await tasks.create(wsId, { from: ctx.from, to: t.member, message, hops: ctx.hops, urgent });
       await audit.record(wsId, { type: 'task', event: 'created', taskId: task.id, from: task.from, to: task.to, hops: task.hops });
       return { task, run: true };
     }
@@ -206,7 +222,12 @@ export function createGateway({ store, clock, audit, tasks, config, sendToLiaiso
       return rows.map((t) => ({ taskId: t.id, from: t.fromName, question: (messageText(t.history[0]) ?? '').slice(0, 500), scope: t.approval.scope, reason: t.approval.reason, requestedAt: t.approval.requestedAt, expiresAt: t.approval.expiresAt }));
     },
     // Returns { status, body }. Only the member in person may decide: not their Liaison, not the asker.
-    async decide(me, wsId, taskId, decision) {
+    //
+    // `rule` turns an approval into a standing rule, in two steps so that one click cannot
+    // do it: 'propose' records a proposal and decides nothing; 'confirm' with that
+    // proposal's id creates the rule and approves. `defer` answers as soon as the decision
+    // is recorded and lets the Liaison run finish afterwards (Discord allows three seconds).
+    async decide(me, wsId, taskId, decision, { rule, proposal, defer = false } = {}) {
       const task = await tasks.get(wsId, taskId);
       if (!task || task.to !== me.id) return { status: 404, body: { error: 'no such approval request' } };
       if (me.kind !== 'person') {
@@ -214,16 +235,41 @@ export function createGateway({ store, clock, audit, tasks, config, sendToLiaiso
         return { status: 403, body: { error: 'approvals are decided by the member in person, not by a Liaison' } };
       }
       if (decision !== 'approve' && decision !== 'deny') return { status: 400, body: { error: 'decision must be approve or deny' } };
+      if (rule !== undefined && (!['propose', 'confirm'].includes(rule) || decision !== 'approve')) return { status: 400, body: { error: 'rule must be propose or confirm, with decision approve' } };
       if (task.state !== State.INPUT_REQUIRED || task.approval?.state !== 'pending') return { status: 409, body: { error: 'this request is no longer waiting for a decision' } };
       if (task.approval.expiresAt < clock.iso()) {
         await expire(wsId, task);
         return { status: 409, body: { error: 'this request has expired' } };
       }
-      Object.assign(task.approval, { state: decision === 'approve' ? 'approved' : 'denied', decidedBy: me.id, decidedAt: clock.iso() });
+      if (rule && (!SCOPES.includes(task.approval.scope) || task.approval.scope === NEVER)) return { status: 400, body: { error: `no rule can allow the ${task.approval.scope} scope` } };
+      if (rule === 'propose') {
+        task.approval.proposal = { id: newId().slice(0, 8), at: clock.iso() };
+        await tasks.save(wsId, task);
+        return { status: 200, body: { taskId: task.id, state: task.state, proposal: { id: task.approval.proposal.id, scope: task.approval.scope, asker: task.from, askerName: task.fromName } } };
+      }
+      let made = null;
+      if (rule === 'confirm') {
+        if (!task.approval.proposal || task.approval.proposal.id !== proposal) return { status: 409, body: { error: 'confirm the rule that was proposed for this request; propose it first' } };
+        made = await policies.addRule(wsId, me.id, { scope: task.approval.scope, asker: task.from, askerName: task.fromName, fromTask: task.id });
+        await audit.record(wsId, { type: 'policy', verdict: 'rule-added', from: me.id, to: task.from, scope: made.scope, ruleId: made.id, taskId: task.id, via: me.via ?? 'api' });
+      }
+      Object.assign(task.approval, { state: decision === 'approve' ? 'approved' : 'denied', decidedBy: me.id, decidedAt: clock.iso(), via: me.via ?? 'api' });
       await tasks.save(wsId, task);
-      await audit.record(wsId, { type: 'approval', verdict: decision, taskId: task.id, from: task.from, to: task.to, scope: task.approval.scope, decidedBy: me.id });
-      await dispatch(wsId, task);
-      return { status: 200, body: { taskId: task.id, state: task.state, approval: { state: task.approval.state, scope: task.approval.scope } } };
+      await audit.record(wsId, { type: 'approval', verdict: decision, taskId: task.id, from: task.from, to: task.to, scope: task.approval.scope, decidedBy: me.id, via: me.via ?? 'api' });
+      const body = () => ({ taskId: task.id, state: task.state, approval: { state: task.approval.state, scope: task.approval.scope }, ...(made ? { rule: made } : {}) });
+      const finish = async () => {
+        await dispatch(wsId, task);
+        await notify.asker(wsId, task, `${task.toName} ${decision === 'approve' ? 'approved' : 'declined'} your question to their Liaison. It is now ${task.state.replace('TASK_STATE_', '').toLowerCase().replace('_', ' ')}: \`qca2a task ${task.id}\``);
+      };
+      if (!defer) {
+        await finish();
+        return { status: 200, body: body() };
+      }
+      // Parked as submitted with a retry time, so the sweep finishes it if this process stops first.
+      await tasks.move(wsId, task, State.SUBMITTED, { dispatch: { ...task.dispatch, nextAt: new Date(clock.now() + 2 * 60_000).toISOString() } });
+      const reply = { status: 200, body: body() };
+      finish().catch((e) => console.error(e));
+      return reply;
     },
   };
 
@@ -231,6 +277,7 @@ export function createGateway({ store, clock, audit, tasks, config, sendToLiaiso
     task.approval.state = 'expired';
     await tasks.move(wsId, task, State.REJECTED, { statusMessage: agentMessage(task, `${task.toName} did not answer the approval request in time.`) });
     await audit.record(wsId, { type: 'approval', verdict: 'expired', taskId: task.id, from: task.from, to: task.to, scope: task.approval.scope });
+    await notify.asker(wsId, task, `Your question to ${task.toName}'s Liaison expired: ${task.toName} did not answer the approval request in time. Ask again if you still need it.`);
   }
 
   // Housekeeping, run on a schedule: expire unanswered approvals, retry Liaisons that were
@@ -258,5 +305,22 @@ export function createGateway({ store, clock, audit, tasks, config, sendToLiaiso
     return out;
   }
 
-  return { card, rpc, approvals, sweep };
+  // The approval queue, pushed: every request its owner has not been shown yet. Run at the
+  // owner's start of day (a scheduler calls POST /admin/digest).
+  async function digest() {
+    const out = { sent: 0, waiting: 0 };
+    for (const ws of await store.list('workspaces', { limit: 200 })) {
+      for (const task of await tasks.recent(ws.id)) {
+        if (task.state !== State.INPUT_REQUIRED || task.approval?.state !== 'pending' || task.approval.notifiedAt) continue;
+        if (await notify.approval(ws.id, task)) {
+          task.approval.notifiedAt = clock.iso();
+          await tasks.save(ws.id, task);
+          out.sent++;
+        } else out.waiting++;
+      }
+    }
+    return out;
+  }
+
+  return { card, rpc, approvals, sweep, digest };
 }

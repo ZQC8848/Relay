@@ -12,6 +12,7 @@ class Config:
     store_dir: Path  # this member's uploaded sessions and their summaries
     repo_dir: Path | None = None  # a clone of the team repository, for git verification
     model: str = "mock"
+    policy: str = "default"  # the preset used when the hub sends none: open | default | strict
     backend: str = "direct"  # direct: the model is called here; hermes: a Hermes agent does the research
     hermes_url: str = "http://127.0.0.1:8742"
     hermes_key: str = ""
@@ -28,6 +29,7 @@ class Config:
             store_dir=Path(os.environ.get("LIAISON_STORE_DIR", "store")),
             repo_dir=Path(os.environ["LIAISON_REPO_DIR"]) if os.environ.get("LIAISON_REPO_DIR") else None,
             model=os.environ.get("LIAISON_MODEL", "mock"),
+            policy=os.environ.get("LIAISON_POLICY", "default"),
             backend=os.environ.get("LIAISON_BACKEND", "direct"),
             hermes_url=os.environ.get("HERMES_URL", "http://127.0.0.1:8742"),
             hermes_key=os.environ.get("API_SERVER_KEY", ""),

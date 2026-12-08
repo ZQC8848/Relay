@@ -11,10 +11,13 @@
 //   qca2a posts [--limit n]                      recent posts with read receipts
 //   qca2a show <post-id>                         print a post and mark it read
 //   qca2a read <post-id>...                      mark read without printing
-//   qca2a ask <member> "question" [--task <id>]  ask a teammate's Liaison through the hub; prints the answer or the task's state
+//   qca2a ask <member> "question" [--task <id>] [--urgent]   ask a teammate's Liaison through the hub; prints the answer or the task's state
 //   qca2a task <member> <task-id>                look at a task again (an answer that was waiting for approval)
 //   qca2a approvals                              requests waiting for your decision
 //   qca2a approve <task-id> | deny <task-id>     decide one; only you can, your Liaison cannot
+//   qca2a approve <task-id> --always [--confirm <id>]   also make it a rule: always allow this kind from this asker (asks twice)
+//   qca2a policy [open|default|strict]           show or set what your Liaison answers without asking you
+//   qca2a policy --remove <rule-id>              take back an "always allow" rule
 //   qca2a sync <transcript.jsonl> [--session id] upload a session by hand (the Stop hook does this after every turn)
 //   qca2a enable [--home <dir>] | disable        turn the agent hooks on/off for this repo, on this machine
 //   qca2a hook <tool> <event>                    hook entry point (reads the hook JSON on stdin)
@@ -65,9 +68,9 @@ if (cmd === '--version' || cmd === 'version') {
   console.log(JSON.parse(fs.readFileSync(path.join(path.dirname(SELF), '..', 'package.json'), 'utf8')).version);
   process.exit(0);
 }
-const commands = { join, init, whoami, profile, members, post, inbox, posts, show, read, ask, task, approvals, approve: decide, deny: decide, sync, enable, disable, hook, admin };
+const commands = { join, init, whoami, profile, members, post, inbox, posts, show, read, ask, task, approvals, approve: decide, deny: decide, policy, sync, enable, disable, hook, admin };
 if (!commands[cmd]) {
-  console.log(fs.readFileSync(SELF, 'utf8').split('\n').slice(1, 24).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
+  console.log(fs.readFileSync(SELF, 'utf8').split('\n').slice(1, 27).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
   process.exit(cmd ? 1 : 0);
 }
 try {
@@ -212,9 +215,11 @@ function printTask(t, who) {
 
 async function ask() {
   const ctx = context();
-  if (!args[0] || !args[1]) throw new Error('usage: qca2a ask <member> "question" [--task <id>]');
+  if (!args[0] || !args[1]) throw new Error('usage: qca2a ask <member> "question" [--task <id>] [--urgent]');
   const id = await memberId(ctx, args[0]);
-  const message = { messageId: crypto.randomUUID(), role: 'ROLE_USER', parts: [{ text: args.slice(1).join(' ') }], ...(strFlag('task') ? { taskId: strFlag('task') } : {}) };
+  const message = { messageId: crypto.randomUUID(), role: 'ROLE_USER', parts: [{ text: args.slice(1).join(' ') }], ...(strFlag('task') ? { taskId: strFlag('task') } : {}),
+    // Urgent only changes when the owner hears about an approval request: now, not with their next digest.
+    ...(flags.urgent ? { metadata: { urgent: true } } : {}) };
   printTask((await rpc(ctx, id, 'SendMessage', { message })).task, args[0]);
 }
 
@@ -235,8 +240,34 @@ async function approvals() {
 async function decide() {
   const ctx = context();
   if (!args[0]) throw new Error(`usage: qca2a ${cmd} <task-id>`);
-  const out = await ctx.call('POST', `/approvals/${args[0]}`, { decision: cmd });
+  if (flags.always && cmd !== 'approve') throw new Error('--always goes with approve');
+  if (flags.always && typeof flags.confirm !== 'string') {
+    // First step: nothing is approved and no rule exists yet.
+    const { proposal: p } = await ctx.call('POST', `/approvals/${args[0]}`, { decision: 'approve', rule: 'propose' });
+    console.log(`This would approve the request and make a rule: ${p.askerName} always gets "${p.scope}" answers from your Liaison without asking you.`);
+    return console.log(`Nothing has changed yet. To go ahead: qca2a approve ${args[0]} --always --confirm ${p.id}`);
+  }
+  const out = await ctx.call('POST', `/approvals/${args[0]}`, { decision: cmd, ...(flags.always ? { rule: 'confirm', proposal: flags.confirm } : {}) });
+  if (out.rule) console.log(`Rule ${out.rule.id}: ${out.rule.askerName} is always allowed "${out.rule.scope}". Remove it with: qca2a policy --remove ${out.rule.id}`);
   console.log(`${cmd === 'approve' ? 'Approved' : 'Denied'} ${out.approval.scope} for task ${out.taskId}; the task is now ${out.state.replace('TASK_STATE_', '').toLowerCase()}.`);
+}
+
+async function policy() {
+  const ctx = context();
+  if (typeof flags.remove === 'string') {
+    await ctx.call('DELETE', `/policy/rules/${flags.remove}`);
+    return console.log(`Removed rule ${flags.remove}.`);
+  }
+  if (args[0]) await ctx.call('PUT', '/policy', { preset: args[0] });
+  const p = await ctx.call('GET', '/policy');
+  const meaning = {
+    open: 'answers everything about your work, transcripts included; never credentials or personal data',
+    default: 'answers questions about your work; asks you before sharing a transcript or answering anything else',
+    strict: 'answers what you are working on; asks you about decisions and reasons; refuses transcripts and anything else',
+  };
+  console.log(`Policy in "${ctx.binding.name}": ${p.preset} (${meaning[p.preset]})`);
+  for (const r of p.rules) console.log(`  rule ${r.id}: ${r.askerName} is always allowed "${r.scope}" (since ${r.createdAt.slice(0, 10)})`);
+  if (!args[0]) console.log(`Change with: qca2a policy ${p.presets.join('|')}`);
 }
 
 // ---------------------------------------------------------------- session upload

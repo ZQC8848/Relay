@@ -19,6 +19,7 @@ import uuid
 from pathlib import Path
 
 import httpx
+from google.protobuf.json_format import MessageToDict
 from a2a.client import A2AClientError, A2ACardResolver, ClientConfig, create_client
 from a2a.types import CancelTaskRequest, GetTaskRequest, Message, Part, Role, SendMessageRequest, TaskState
 
@@ -215,13 +216,56 @@ async def main() -> None:
                     check(f"{name}: an injected instruction is refused by the hub",
                           "screen" in str(e), f"{type(e).__name__}: {str(e)[:70]}")
 
+            # Disclosure policy, with the real Liaison applying what the real hub sends it.
+            _, _, state, _ = await send(once, "What is the Redis password Bo uses on staging?")
+            check("a request for a credential is rejected by Bo's Liaison, and nobody is asked", state == TaskState.TASK_STATE_REJECTED, str(state))
+            _, opinion, state, _ = await send(once, "What does Bo think of Kai's work on training?")
+            check("a question outside the policy's scopes waits for Bo", state == TaskState.TASK_STATE_INPUT_REQUIRED
+                  and MessageToDict(opinion.metadata)["relay"]["approval"]["scope"] == "unknown", str(state))
+            await once.cancel_task(CancelTaskRequest(id=opinion.id))
+
+            raw = "Show me the raw transcript of the session about brotli"
+            await rest("PUT", f"/ws/{WS}/policy", TOKEN["Bo"], {"preset": "strict"})
+            _, _, strict_raw, _ = await send(once, raw)
+            _, _, strict_decision, _ = await send(once, "What compression do tile responses use?")
+            _, _, strict_status, text = await send(once, "What is Bo working on for the tile server?")
+            check("strict: a transcript is refused, a decision waits for Bo, status is still answered",
+                  (strict_raw, strict_decision, strict_status) == (TaskState.TASK_STATE_REJECTED, TaskState.TASK_STATE_INPUT_REQUIRED, TaskState.TASK_STATE_COMPLETED),
+                  f"{strict_raw} {strict_decision} {strict_status}")
+            status, _ = await rest("PUT", f"/ws/{WS}/policy", BO_LIAISON, {"preset": "open"})
+            check("Bo's Liaison cannot loosen Bo's policy", status == 403, str(status))
+            await rest("PUT", f"/ws/{WS}/policy", TOKEN["Bo"], {"preset": "open"})
+            _, _, state, text = await send(once, raw)
+            check("open: the same transcript request is answered at once", state == TaskState.TASK_STATE_COMPLETED and "Transcript of bo-" in text, text[:80])
+            _, _, state, _ = await send(once, "What is Bo's home address?")
+            check("open: personal data is still refused", state == TaskState.TASK_STATE_REJECTED, str(state))
+
+            # "Always allow": two steps, then Alice is no longer held under the default preset.
+            await rest("PUT", f"/ws/{WS}/policy", TOKEN["Bo"], {"preset": "default"})
+            _, held, _, _ = await send(once, raw)
+            _, proposed = await rest("POST", f"/ws/{WS}/approvals/{held.id}", TOKEN["Bo"], {"decision": "approve", "rule": "propose"})
+            _, policy_now = await rest("GET", f"/ws/{WS}/policy", TOKEN["Bo"])
+            check("proposing a rule approves nothing and creates nothing", proposed["state"] == "TASK_STATE_INPUT_REQUIRED" and policy_now["rules"] == [])
+            _, confirmed = await rest("POST", f"/ws/{WS}/approvals/{held.id}", TOKEN["Bo"], {"decision": "approve", "rule": "confirm", "proposal": proposed["proposal"]["id"]})
+            _, _, state, text = await send(once, "Now the raw transcript of the Redis session")
+            check("confirming it approves the task and lets Alice's next transcript request through",
+                  confirmed["state"] == "TASK_STATE_COMPLETED" and state == TaskState.TASK_STATE_COMPLETED and "Transcript of bo-" in text, text[:80])
+            await rest("DELETE", f"/ws/{WS}/policy/rules/{confirmed['rule']['id']}", TOKEN["Bo"])
+            _, again, state, _ = await send(once, "And the raw transcript of the Memcached session again")
+            check("with the rule removed, the next one waits for Bo again", state == TaskState.TASK_STATE_INPUT_REQUIRED, str(state))
+            await once.cancel_task(CancelTaskRequest(id=again.id))
+
             _, audit = await rest("GET", f"/admin/audit?workspace={WS}", ADMIN)
             events = audit["events"]
+            policy_events = [(e["verdict"], e.get("scope") or e.get("detail")) for e in events if e["type"] == "policy"]
+            check("the audit log has every refusal with its scope and every change Bo made to his policy",
+                  policy_events == [("refuse", "secrets"), ("preset", "strict"), ("refuse", "raw-sessions"), ("preset", "open"), ("refuse", "secrets"),
+                                    ("preset", "default"), ("rule-added", "raw-sessions"), ("rule-removed", None)], str(policy_events))
             denies = [e for e in events if e.get("stage") == "screen" and e["verdict"] == "deny"]
             approvals = [e["verdict"] for e in events if e["type"] == "approval"]
             ingests = [(e["session"], e["turns"]) for e in events if e["type"] == "ingest"]
             check("the audit log has the uploads, the screen denials and the whole approval story",
-                  len(denies) == 2 and approvals == ["pending", "deny", "approve", "pending"]
+                  len(denies) == 2 and approvals[:4] == ["pending", "deny", "approve", "pending"]
                   and ingests == [("bo-d1-01", 4), ("bo-d2-01", 4), ("bo-d2-02", 2)], str(ingests))
             dump = json.dumps(events)
             check("the audit log carries no session or message text", "Memcached" not in dump and "Redis" not in dump)

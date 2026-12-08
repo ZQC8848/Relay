@@ -63,7 +63,7 @@ async def test_answer_shape_and_confidence(demo: Path, tmp_path: Path):
     answer = await bo.answer("What did Bo decide about caching splat tiles?")
     assert set(answer.to_json()) == {"claim", "status", "citations", "as_of", "confidence", "withheld"}
     assert answer.confidence == "high" and answer.withheld == []
-    assert [step["step"] for step in answer.trace] == ["summaries", "citations", "verify"]
+    assert [step["step"] for step in answer.trace] == ["policy", "summaries", "citations", "verify"]
     assert (await bo.answer("Did Bo rewrite the tile server in Rust?")).confidence == "medium"
     kai = spokesperson(demo, "Kai", tmp=tmp_path)
     assert "[reversed: commit 4bac56c was reverted by 3818e29]" in (await kai.answer("Does training use SH degree 3?")).render()
@@ -74,7 +74,7 @@ async def test_answer_shape_and_confidence(demo: Path, tmp_path: Path):
 async def test_unknown_topic_gives_no_record(demo: Path, tmp_path: Path):
     answer = await spokesperson(demo, "Kai", tmp=tmp_path).answer("Who maintains the billing dashboard?")
     assert (answer.status, answer.citations, answer.confidence) == ("unknown", [], "low")
-    assert [step["step"] for step in answer.trace] == ["summaries", "transcripts", "git"], "every rung was tried and recorded"
+    assert [step["step"] for step in answer.trace] == ["policy", "summaries", "transcripts", "git"], "every rung was tried and recorded"
 
 
 # ---------------------------------------------------------------- summaries
@@ -215,18 +215,20 @@ async def test_raw_transcript_needs_the_owners_approval(demo: Path, tmp_path: Pa
 
     asked = await send(app, question)
     assert asked["status"]["state"] == "TASK_STATE_INPUT_REQUIRED"
-    assert asked["status"]["message"]["metadata"]["relay"]["approval"]["scope"] == "raw-transcript"
+    assert asked["status"]["message"]["metadata"]["relay"]["approval"]["scope"] == "raw-sessions"
     assert "artifacts" not in asked
 
-    granted = await send(app, question, {"decision": {"kind": "grant", "scope": "raw-transcript"}})
+    granted = await send(app, question, {"decision": {"kind": "grant", "scope": "raw-sessions"}})
     text = granted["artifacts"][0]["parts"][0]["text"]
     assert granted["status"]["state"] == "TASK_STATE_COMPLETED" and "user: Tile requests hit the splat store every time." in text
 
-    for decision in ({"kind": "deny", "scope": "raw-transcript"}, {"kind": "grant", "scope": "something-else"}):
-        denied = await send(app, question, {"decision": decision})
-        text = denied["artifacts"][0]["parts"][0]["text"]
-        assert "[withheld: raw-transcript]" in text and "user: Tile requests hit" not in text
-        assert json.loads(denied["artifacts"][1]["parts"][0]["text"])["withheld"] == ["raw-transcript"]
+    denied = await send(app, question, {"decision": {"kind": "deny", "scope": "raw-sessions"}})
+    text = denied["artifacts"][0]["parts"][0]["text"]
+    assert "[withheld: raw-sessions]" in text and "user: Tile requests hit" not in text
+    assert json.loads(denied["artifacts"][1]["parts"][0]["text"])["withheld"] == ["raw-sessions"]
+    # A grant for some other scope is not a grant for this one: the Liaison asks again.
+    other = await send(app, question, {"decision": {"kind": "grant", "scope": "something-else"}})
+    assert other["status"]["state"] == "TASK_STATE_INPUT_REQUIRED" and "artifacts" not in other
 
 
 async def test_ingest_stores_turns_and_they_become_answerable(demo: Path, tmp_path: Path):

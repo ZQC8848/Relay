@@ -31,7 +31,13 @@
 //   POST /ws/:id/sessions            { session, turns }  the caller's own work history, relayed to their Liaison (person only)
 //   POST /me/acl                     { mode: workspace|allowlist|closed, allow: [member names] }   (person only)
 //   GET  /ws/:id/approvals           requests waiting for the caller's decision          (person only)
-//   POST /ws/:id/approvals/:taskId   { decision: approve|deny }                          (person only)
+//   POST /ws/:id/approvals/:taskId   { decision: approve|deny, rule?: propose|confirm, proposal? }   (person only)
+//   GET  /ws/:id/policy              the caller's disclosure policy: preset and standing rules     (person only)
+//   PUT  /ws/:id/policy              { preset: open|default|strict }                               (person only)
+//   DELETE /ws/:id/policy/rules/:id  remove a standing rule                                         (person only)
+//   POST /discord/interactions       Discord's button clicks; authenticated by Discord's signature
+//   POST /admin/discord              { workspace, member, channelId, userId? }  where a member is asked
+//   POST /admin/digest               push approval requests their owners have not been shown yet
 //   POST /admin/liaisons             { workspace, member, url, rotate }  -> Liaison token, shown once
 //   POST /admin/sweep                expire approvals, retry unreachable Liaisons
 //   GET  /admin/audit?workspace=&after=&limit=
@@ -41,6 +47,8 @@ import { createClock, localTime, parseHours, validTimeZone, withinHours } from '
 import { createAudit } from './audit.js';
 import { createTasks } from './tasks.js';
 import { createGateway } from './a2a/gateway.js';
+import { PRESETS, createPolicies } from './policy.js';
+import { createDiscord } from './discord.js';
 import { createLiaisonClient, createLiaisonPoster } from './a2a/liaison_client.js';
 import { redactText } from './pipeline/redact.js';
 import { AGENT_CARD_PATH, checkCardFields, gatewayPath } from './a2a/cards.js';
@@ -54,14 +62,17 @@ const DEFAULT_HOURS = '09:00-18:00';
 // Options beyond the admin token: `publicUrl` (the hub's own address, used in Agent Cards),
 // `pipelineOff` (stage names to skip), `limits`, `rateLimit`, `approvalTtlHours`,
 // `sendToLiaison` and `postToLiaison` (replace the HTTP clients in tests) and `auditLog`
-// (where audit lines go).
-export function createApp(store, { adminToken, clock = createClock(), publicUrl, pipelineOff = [], limits, rateLimit, approvalTtlHours, sendToLiaison = createLiaisonClient(), postToLiaison = createLiaisonPoster(), auditLog }) {
+// (where audit lines go). `discord` is { botToken, publicKey, fetchImpl }: without a bot
+// token nothing is sent, without a public key the interactions route does not exist.
+export function createApp(store, { adminToken, clock = createClock(), publicUrl, pipelineOff = [], limits, rateLimit, approvalTtlHours, sendToLiaison = createLiaisonClient(), postToLiaison = createLiaisonPoster(), auditLog, discord: discordConfig = {} }) {
   if (!adminToken || adminToken.length < 32) throw new Error('adminToken missing or shorter than 32 chars');
   const now = () => clock.iso();
   const audit = createAudit(store, clock, auditLog ? { log: auditLog } : {});
   const tasks = createTasks(store, clock);
   const config = { pipelineOff, limits, rateLimit, ...(approvalTtlHours ? { approvalTtlHours } : {}) };
-  const gateway = createGateway({ store, clock, audit, tasks, config, sendToLiaison });
+  const policies = createPolicies(store, clock);
+  const discord = createDiscord({ store, audit, ...discordConfig });
+  const gateway = createGateway({ store, clock, audit, tasks, config, sendToLiaison, policies, notify: discord.notify });
   const baseUrl = (req) => publicUrl || `${req.headers['x-forwarded-proto'] || 'http'}://${req.headers.host}`;
 
   return async function handler(req, res) {
@@ -78,6 +89,19 @@ export function createApp(store, { adminToken, clock = createClock(), publicUrl,
         return send(res, 200, await admin(key, req, url));
       }
       if (key === 'POST /join') return send(res, 200, await join(req));
+      if (key === 'POST /discord/interactions') {
+        // No member token here: the caller is Discord, and its signature is the credential.
+        if (!discord.canReceive) throw new HttpError(404, 'not found');
+        const raw = await readRaw(req);
+        if (!discord.verify(raw, req.headers['x-signature-ed25519'], req.headers['x-signature-timestamp'])) throw new HttpError(401, 'invalid request signature');
+        let body;
+        try {
+          body = JSON.parse(raw);
+        } catch {
+          throw new HttpError(400, 'body is not valid JSON');
+        }
+        return send(res, 200, await discord.interaction(body, { approvals: gateway.approvals, tasks }));
+      }
 
       const me = await authenticate(req);
       if (!me) throw new HttpError(401, 'invalid or revoked token');
@@ -137,6 +161,25 @@ export function createApp(store, { adminToken, clock = createClock(), publicUrl,
     }
     const body = await readJson(req);
     if (key === 'POST /admin/sweep') return gateway.sweep();
+    if (key === 'POST /admin/digest') return gateway.digest();
+    if (key === 'POST /admin/discord') {
+      // Which channel a member is asked in is the admin's to say: the channel is what
+      // identifies the member when a button is clicked.
+      const wsId = str(body.workspace, 'workspace', 40);
+      const memberId = str(body.member, 'member', 40);
+      const ws = await store.get(`workspaces/${wsId}`);
+      if (!ws?.members?.[memberId]) throw new HttpError(404, 'no such member in that workspace');
+      const snowflake = (v, field) => {
+        if (!/^\d{5,25}$/.test(String(v))) throw new HttpError(400, `${field} must be a Discord id (digits)`);
+        return String(v);
+      };
+      const link = { channelId: snowflake(body.channelId, 'channelId'), ...(body.userId ? { userId: snowflake(body.userId, 'userId') } : {}), linkedAt: now() };
+      for (const [other, name] of Object.entries(ws.members)) {
+        if (other !== memberId && (await store.get(`workspaces/${wsId}/discord/${other}`))?.channelId === link.channelId) throw new HttpError(409, `that channel is already linked to ${name}`);
+      }
+      await store.set(`workspaces/${wsId}/discord/${memberId}`, link);
+      return { workspace: wsId, member: memberId, ...link, sending: discord.enabled, receiving: discord.canReceive };
+    }
     if (key === 'POST /admin/liaisons') {
       // Where a Liaison runs is the admin's to say, never the Liaison's: a Liaison that could
       // set its own URL could point a colleague's questions at any server.
@@ -337,7 +380,21 @@ export function createApp(store, { adminToken, clock = createClock(), publicUrl,
       return { approvals: await gateway.approvals.list(me, wsId) };
     }
     if (method === 'POST' && rest[0] === 'approvals' && rest[1] && rest.length === 2) {
-      return gateway.approvals.decide(me, wsId, rest[1], (await readJson(req)).decision);
+      const body = await readJson(req);
+      return gateway.approvals.decide(me, wsId, rest[1], body.decision, { rule: body.rule, proposal: body.proposal });
+    }
+    if (route === 'GET policy') return { ...(await policies.get(wsId, me.id)), presets: PRESETS };
+    if (route === 'PUT policy') {
+      const preset = (await readJson(req)).preset;
+      if (!PRESETS.includes(preset)) throw new HttpError(400, `preset must be one of ${PRESETS.join(', ')}`);
+      const policy = await policies.setPreset(wsId, me.id, preset);
+      await audit.record(wsId, { type: 'policy', verdict: 'preset', from: me.id, to: me.id, detail: preset });
+      return { preset: policy.preset, rules: policy.rules };
+    }
+    if (method === 'DELETE' && rest[0] === 'policy' && rest[1] === 'rules' && rest[2] && rest.length === 3) {
+      if (!(await policies.removeRule(wsId, me.id, rest[2]))) throw new HttpError(404, 'no such rule');
+      await audit.record(wsId, { type: 'policy', verdict: 'rule-removed', from: me.id, to: me.id, ruleId: rest[2].slice(0, 20) });
+      return { removed: rest[2] };
     }
     if (route === 'GET inbox') {
       const cursorPath = `workspaces/${wsId}/cursors/${me.id}`;
@@ -447,7 +504,15 @@ function str(v, field, max) {
   if (v.length > max) throw new HttpError(400, `${field} is longer than ${max} characters`);
   return v.trim();
 }
-function readJson(req) {
+async function readJson(req) {
+  const s = await readRaw(req);
+  try {
+    return s ? JSON.parse(s) : {};
+  } catch {
+    throw new HttpError(400, 'body is not valid JSON');
+  }
+}
+function readRaw(req) {
   return new Promise((resolve, reject) => {
     let s = '';
     req.on('data', (d) => {
@@ -457,13 +522,7 @@ function readJson(req) {
         req.destroy();
       }
     });
-    req.on('end', () => {
-      try {
-        resolve(s ? JSON.parse(s) : {});
-      } catch {
-        reject(new HttpError(400, 'body is not valid JSON'));
-      }
-    });
+    req.on('end', () => resolve(s));
     req.on('error', reject);
   });
 }

@@ -7,9 +7,12 @@
 //     "members": [{ "id": "m_alice", "name": "Alice", "token": "qca.m_alice.<secret>",
 //                   "tz": "America/Los_Angeles", "hours": "09:00-18:00", "workspaces": ["ws_demo"] }],
 //     "liaisons": [{ "workspace": "ws_demo", "member": "m_alice", "url": "http://liaison-alice:9200/",
-//                    "token": "qcl.m_alice.<secret>" }] }
+//                    "token": "qcl.m_alice.<secret>" }],
+//     "policies": [{ "workspace": "ws_demo", "member": "m_alice", "preset": "strict" }],
+//     "discord": [{ "workspace": "ws_demo", "member": "m_alice", "channelId": "1234567890", "userId": "…" }] }
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { PRESETS } from './policy.js';
 
 export async function loadSeed(store, file, { memory, clock }) {
   if (!memory) throw new Error('SEED_FILE is only accepted with STORE=memory');
@@ -31,5 +34,10 @@ export async function loadSeed(store, file, { memory, clock }) {
     await store.patch(`members/${l.member}`, { liaisonTokenHash: crypto.createHash('sha256').update(secret[2]).digest('hex') });
     await store.set(`workspaces/${l.workspace}/liaisons/${l.member}`, { url: l.url, registeredAt: createdAt, ...(l.description ? { description: l.description } : {}) });
   }
+  for (const p of seed.policies ?? []) {
+    if (!PRESETS.includes(p.preset)) throw new Error(`seed policy ${p.member}: preset must be one of ${PRESETS.join(', ')}`);
+    await store.set(`workspaces/${p.workspace}/policies/${p.member}`, { preset: p.preset, rules: [], updatedAt: createdAt });
+  }
+  for (const d of seed.discord ?? []) await store.set(`workspaces/${d.workspace}/discord/${d.member}`, { channelId: String(d.channelId), ...(d.userId ? { userId: String(d.userId) } : {}), linkedAt: createdAt });
   console.log(`seeded ${seed.workspaces?.length ?? 0} workspace(s), ${seed.members?.length ?? 0} member(s), ${seed.liaisons?.length ?? 0} Liaison(s) from ${file}`);
 }

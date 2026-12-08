@@ -90,9 +90,11 @@ async function setup(t) {
   await store.set('workspaces/ws_t', { name: 'Team', members: { m_alice: 'Alice', m_bo: 'Bo' } });
   await store.set('workspaces/ws_t/liaisons/m_bo', { url: 'http://bo.liaison/' });
   const uploads = [];
+  const seen = []; // every question the hub passed on
   const sendToLiaison = async (_url, { text, relay }) => {
     const task = (state, more) => ({ task: { id: 'l', contextId: 'c', status: { state, ...more?.status }, artifacts: more?.artifacts } });
-    if (/transcript/.test(text) && !relay.decision) return task('TASK_STATE_INPUT_REQUIRED', { status: { message: { role: 'ROLE_AGENT', parts: [{ text: 'x' }], metadata: { relay: { approval: { scope: 'raw-transcript', reason: 'share the raw transcript' } } } } } });
+    seen.push({ text, relay });
+    if (/transcript/.test(text) && !relay.decision && !relay.policy.allow.includes('raw-sessions') && relay.policy.preset !== 'open') return task('TASK_STATE_INPUT_REQUIRED', { status: { message: { role: 'ROLE_AGENT', parts: [{ text: 'x' }], metadata: { relay: { approval: { scope: 'raw-sessions', reason: 'share the raw transcript' } } } } } });
     return task('TASK_STATE_COMPLETED', { artifacts: [{ artifactId: 'a', name: 'answer', parts: [{ text: relay.decision ? `transcript (${relay.decision.kind})` : 'Redis with a 15 minute TTL [landed]' }] }] });
   };
   const app = createApp(store, { adminToken: ADMIN, sendToLiaison, auditLog: () => {}, postToLiaison: async (_url, _path, body) => (uploads.push(body), { stored: body.turns.length, last_sync: 'now' }) });
@@ -115,7 +117,7 @@ async function setup(t) {
     fs.mkdirSync(homes[id]);
     fs.writeFileSync(path.join(homes[id], 'credentials.json'), JSON.stringify({ hubs: { [hub]: { token: `qca.${id}.${id}-secret-000000000000`, member: { id } } } }));
   }
-  return { hub, repo, tmp, homes, uploads, as: (id, args, opts) => run(repo, [...args, '--home', homes[id]], opts) };
+  return { seen, hub, repo, tmp, homes, uploads, as: (id, args, opts) => run(repo, [...args, '--home', homes[id]], opts) };
 }
 
 test('Stop hook: uploads only what is new, with secrets removed before the request', async (t) => {
@@ -162,7 +164,40 @@ test('ask, approvals, approve: a question and a held approval from the command l
   assert.match(await h.as('m_alice', ['approvals']), /Nothing is waiting/);
   assert.match(await h.as('m_bo', ['approvals']), new RegExp(`${id}  Alice asks: "Send me the raw transcript"`));
   await assert.rejects(h.as('m_alice', ['approve', id]), /no such approval request/);
-  assert.match(await h.as('m_bo', ['approve', id]), /Approved raw-transcript .* completed/);
+  assert.match(await h.as('m_bo', ['approve', id]), /Approved raw-sessions .* completed/);
   assert.match(await h.as('m_alice', ['task', 'bo', id]), /transcript \(grant\)\n\[task .* completed\]/);
   await assert.rejects(h.as('m_alice', ['ask', 'nobody', 'hi']), /no member named "nobody"/);
+});
+
+test('policy, approve --always: the owner sets a preset and makes a rule in two steps', async (t) => {
+  const h = await setup(t);
+  assert.match(await h.as('m_bo', ['policy']), /Policy in "Team": default \(answers questions about your work; asks you before sharing a transcript/);
+  await assert.rejects(h.as('m_bo', ['policy', 'anything-goes']), /preset must be one of open, default, strict/);
+
+  const held = await h.as('m_alice', ['ask', 'Bo', 'Send me the raw transcript', '--urgent']);
+  const id = /task ([0-9a-f-]+) to/.exec(held)[1];
+  assert.equal(h.seen[0].relay.policy.preset, 'default');
+  await assert.rejects(h.as('m_bo', ['deny', id, '--always']), /--always goes with approve/);
+
+  // First step: a proposal. Nothing is approved and no rule exists.
+  const proposed = await h.as('m_bo', ['approve', id, '--always']);
+  assert.match(proposed, /Alice always gets "raw-sessions" answers from your Liaison without asking you\.\nNothing has changed yet\. To go ahead: qca2a approve .* --always --confirm [0-9a-f]{8}/);
+  assert.doesNotMatch(await h.as('m_bo', ['policy']), /rule r_/);
+  assert.match(await h.as('m_alice', ['task', 'bo', id]), /input-required/);
+  await assert.rejects(h.as('m_bo', ['approve', id, '--always', '--confirm', 'deadbeef']), /propose it first/);
+
+  // Second step: the rule and the approval.
+  const confirm = /--confirm ([0-9a-f]{8})/.exec(proposed)[1];
+  const done = await h.as('m_bo', ['approve', id, '--always', '--confirm', confirm]);
+  assert.match(done, /Rule (r_[0-9a-f]{8}): Alice is always allowed "raw-sessions"\. Remove it with: qca2a policy --remove r_[0-9a-f]{8}\nApproved raw-sessions/);
+  assert.match(await h.as('m_alice', ['ask', 'Bo', 'Send me another transcript']), /completed\]/);
+
+  // Taking the rule back, then opening up with a preset.
+  const rule = /Rule (r_[0-9a-f]{8})/.exec(done)[1];
+  assert.match(await h.as('m_bo', ['policy']), new RegExp(`rule ${rule}: Alice is always allowed "raw-sessions"`));
+  await assert.rejects(h.as('m_alice', ['policy', '--remove', rule]), /no such rule/);
+  assert.match(await h.as('m_bo', ['policy', '--remove', rule]), new RegExp(`Removed rule ${rule}`));
+  assert.match(await h.as('m_alice', ['ask', 'Bo', 'Send me a third transcript']), /input-required/);
+  assert.match(await h.as('m_bo', ['policy', 'open']), /Policy in "Team": open/);
+  assert.match(await h.as('m_alice', ['ask', 'Bo', 'Send me a fourth transcript']), /completed\]/);
 });

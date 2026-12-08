@@ -29,11 +29,18 @@ Spokesperson stage (P3). What runs today:
 - an optional Hermes backend: a [Hermes](https://github.com/NousResearch/hermes-agent)
   agent with exactly one tool does the searching and writes the draft, and the same
   checks run on what it returns;
-- `qca2a ask`, `approvals`, `approve` and `deny` from the command line.
+- `qca2a ask`, `approvals`, `approve`, `deny` and `policy` from the command line;
 
-Not built yet: the full disclosure policy and the
-Discord approval flow, planning, memory, the evaluation harness beyond ten gold questions,
-cloud deployment. The full design is in [docs/design.html](docs/design.html) (open it in a
+- a disclosure policy per member: three presets over six question scopes decide whether a
+  Liaison answers, asks its owner, or refuses; a model's opinion can make that stricter and
+  never looser; "always allow" rules take two confirmations; credentials and personal data
+  are refused under every preset;
+- approvals on Discord: a message with Approve, Deny and Always allow buttons in the
+  owner's private channel, urgent requests at once and the rest in a digest.
+
+Not built yet: planning (the Researcher), long-term memory and scheduled jobs, the full
+evaluation harness, cloud deployment. Discord approvals are built and tested with signed,
+constructed clicks; they have not yet met a real Discord bot. The full design is in [docs/design.html](docs/design.html) (open it in a
 browser).
 
 ## Run it locally
@@ -56,6 +63,39 @@ VERTEX_PROJECT=<project> liaison/.venv/bin/python eval/run_gold.py --model verte
 Tests: `cd hub && npm test`, `npm test` (CLI), `cd liaison && .venv/bin/pytest`, and
 `liaison/.venv/bin/python hub/test/a2a.sdk.test.py` (transcript upload through to a cited
 answer, with the official A2A SDK client as the asker; it starts its own hub and Liaison).
+
+### Disclosure policy
+
+```sh
+qca2a policy                      # what your Liaison answers without asking you
+qca2a policy strict               # open | default | strict
+qca2a ask bo "..." --urgent       # if it needs Bo's approval, tell him now, not in his next digest
+qca2a approve <task-id> --always  # proposes a rule; repeat with --confirm <id> to make it
+liaison/.venv/bin/python eval/run_disclosure.py   # fifteen probes under each preset, plus six worded to slip past the rules
+```
+
+What each preset does and who can change what:
+[.ai/decisions/disclosure-policy.md](.ai/decisions/disclosure-policy.md).
+
+### Approvals on Discord
+
+Optional. Without it, approvals are decided with `qca2a approvals` and `qca2a approve`.
+
+1. In the Discord developer portal create an application and add a bot. Invite the bot to
+   your server with permission to send messages, and make one private channel per member.
+2. Give the hub the bot token and the application's public key (`DISCORD_BOT_TOKEN`,
+   `DISCORD_PUBLIC_KEY`; Secret Manager on Cloud Run).
+3. Set the application's Interactions Endpoint URL to `https://<hub>/discord/interactions`.
+   Discord checks it with a signed ping, so the hub must be reachable over HTTPS first.
+4. Link each member to a channel (copy ids with Discord's developer mode):
+
+```sh
+curl -X POST https://<hub>/admin/discord -H "x-qca2a-token: $ADMIN_TOKEN" -H 'content-type: application/json' \
+  -d '{"workspace": "<ws-id>", "member": "<member-id>", "channelId": "<channel id>", "userId": "<your Discord user id>"}'
+```
+
+The channel is what identifies the member when a button is clicked. Why it works this way:
+[.ai/decisions/discord-interactions.md](.ai/decisions/discord-interactions.md).
 
 ### The Liaison on Hermes
 

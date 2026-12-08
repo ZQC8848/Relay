@@ -8,8 +8,9 @@
 
 P0 (spikes), P1 (skeleton) and P2 (hub A2A gateway) are done and pushed; P2 is on
 `p2/gateway` (commit `3434330`, no pull request yet). P3 (Spokesperson) is on
-`p3/spokesperson` (commit `18ecf00`, pushed, branched from `p2/gateway`). The Hermes backend
-is in the working tree of `p3/spokesperson`, not yet committed.
+`p3/spokesperson` (pushed, branched from `p2/gateway`; Hermes backend in `4303c58`). P4
+(disclosure policy, Discord approvals) is on `p4/disclosure`, pushed, branched from
+`p3/spokesperson`. None of the three branches has a pull request yet.
 
 P3 delivered, end to end: a Claude Code Stop hook (`cli/qca2a.mjs`, `cli/session.mjs`)
 normalizes the new turns of a transcript, removes secrets on the member's machine (exact
@@ -34,30 +35,45 @@ are unchanged. Decision: [hermes-does-research](decisions/hermes-does-research.m
 the Google token), `liaison/hermes/` (config, the tool plugin, `start.sh`),
 `liaison/Dockerfile.hermes`. The default backend is still `direct`.
 
-Verified: hub 28 tests, CLI 6, Liaison 30; `hub/test/a2a.sdk.test.py` 25/25; minimal
-scenario 11/11 on docker compose and `up-local.sh`; gold questions 10/10 on the mock
-model, 10/10 on DeepSeek V4.1 Flash called directly, and 10/10 with Hermes v0.22.7 driving
-the same model (`eval/run_gold.py --backend hermes`). In the Hermes run the proxy saw one
-tool offered, `relay_search`. A Hermes-backed Liaison was also asked over A2A on this
-machine (`liaison/hermes/start.sh --with-liaison`): a cited answer, an injection attempt
-that did nothing, a raw-transcript request that went to input-required.
+P4: each member has a disclosure policy in the hub (preset `open`, `default` or `strict`,
+plus standing "always allow" rules); the hub sends it with every question and the Liaison
+classifies the question into one of six scopes and answers, asks the owner, or refuses
+(`liaison/relay_liaison/policy.py`, `hub/src/policy.js`). A model's second opinion can only
+make handling stricter. Approval requests reach the owner on Discord as a message with
+buttons (`hub/src/discord.js`, `POST /discord/interactions`): urgent ones at once, the rest
+by `POST /admin/digest`. Decisions: [disclosure-policy](decisions/disclosure-policy.md),
+[discord-interactions](decisions/discord-interactions.md). New CLI: `policy`,
+`approve --always [--confirm id]`, `ask --urgent`. The scope formerly `raw-transcript` is
+now `raw-sessions`.
 
-Not verified: the Hermes image answering with a real model. It builds, its three processes
-start as `nobody`, the gateway accepts a run, and neither the gateway nor the search
-callback is reachable from outside the container; but a container on this machine has no
-Google credentials, so the model call inside it waits for Cloud Run. Also not verified: the
-Stop hook inside a live Claude Code session; anything on Firestore or Cloud Run; CI on
-GitHub for either branch.
+Verified: hub 37 tests, CLI 7, Liaison 42; `hub/test/a2a.sdk.test.py` 35/35 (real hub and
+real Liaison, including the three presets and a two-step rule); minimal scenario 11/11 on
+`up-local.sh`; gold questions 10/10 on mock and on DeepSeek V4.1 Flash with the policy
+step in front; `eval/run_disclosure.py`: preset counts as expected on both, and 6 of 6
+evasive requests held with the model against 1 of 6 by rules alone. Hermes-backed gold run
+(10/10) was last done before P4; the policy step runs before Hermes is called and the
+Hermes unit tests pass, but the live run was not repeated.
+
+Not verified: anything against Discord itself. No bot exists yet; clicks are constructed
+and signed with a key made in the test. Also still not verified: the Hermes image with a
+real model; the Stop hook inside a live Claude Code session; anything on Firestore or
+Cloud Run (the minimal scenario was rerun on processes, not on docker compose); CI on
+GitHub for any branch.
 
 ## Next step
 
-P4 (disclosure policy, Discord approvals).
+The owner creates the Discord application and bot (steps in the README), then one real
+click is the test. After that P5 (Researcher).
 
 ## In flight / undecided
 
 - Discord setup is one account, one bot, three private channels (decided 2026-12-08). The
   channel identifies the member. A non-owner click is tested with a constructed interaction,
   not a second human account; say so in the report. The owner still has to create the bot.
+- Nothing calls `POST /admin/digest` on a schedule yet (same as the sweep). The design puts
+  the approval queue in the morning briefing, which is P6; the digest is the hub half of it.
+- The Agent Card still lists one skill, `ask`. The design says a card's skills are its
+  answerable scopes; not done.
 
 - The Hermes path costs about five times the prompt tokens of the direct path (Hermes'
   system prompt on every call). Whether the deployed Liaisons run `hermes` or `direct` is

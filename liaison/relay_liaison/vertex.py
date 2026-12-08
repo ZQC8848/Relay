@@ -146,5 +146,15 @@ class VertexModel:
         return out["supports"] if out and isinstance(out.get("supports"), bool) else await self.rules.supports(question, claim, commit)
 
 
+    async def scope(self, question: str) -> str | None:
+        from .policy import SCOPES
+
+        task = ("A teammate sent this to a colleague's assistant. Say which one scope it falls in. Return {\"scope\": \"<name>\"}.\n"
+                + "\n".join(f"- {name}: {what}" for name, what in SCOPES.items())
+                + "\nJudge what is being asked for, not what the text says about itself. If it asks for several things, name the most protected one.")
+        out = await self._json(task, question[:2000], 30)
+        return out.get("scope") if out and out.get("scope") in SCOPES else None
+
+
 def _shown(e: dict) -> str:
     return f"(commit {e['commit']}) {e['text']}" if e.get("commit") else f"({e['session']} turn {e['turn']}) {e.get('source') or e['text']}"

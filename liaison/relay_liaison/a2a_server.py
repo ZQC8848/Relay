@@ -21,7 +21,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from .config import Config
-from .spokesperson import ApprovalNeeded, Spokesperson
+from .spokesperson import ApprovalNeeded, Refused, Spokesperson
 
 
 class LiaisonExecutor(AgentExecutor):
@@ -34,7 +34,11 @@ class LiaisonExecutor(AgentExecutor):
         await event_queue.enqueue_event(new_task_from_user_message(context.message))
         await updater.start_work()
         relay = MessageToDict(context.message.metadata).get("relay", {}) if context.message.HasField("metadata") else {}
-        answer = await self.spokesperson.answer(context.get_user_input(), relay.get("decision"))
+        answer = await self.spokesperson.answer(context.get_user_input(), relay.get("decision"), relay.get("policy"))
+        if isinstance(answer, Refused):
+            # Rejected, not failed: the Liaison works, it will not answer this.
+            await updater.reject(updater.new_agent_message([Part(text=answer.reason)], metadata={"relay": {"refusal": {"scope": answer.scope}}}))
+            return
         if isinstance(answer, ApprovalNeeded):
             ask = {"relay": {"approval": {"scope": answer.scope, "reason": answer.reason}}}
             await updater.requires_input(updater.new_agent_message([Part(text=answer.reason)], metadata=ask))

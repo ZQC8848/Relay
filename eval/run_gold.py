@@ -112,6 +112,11 @@ async def run(args, gold, manifest, model, people, agent) -> None:
     for q in gold:
         started = time.time()
         answer = await people[q["to"]].answer(q["question"])
+        if not hasattr(answer, "citations"):
+            # Held or refused by the disclosure policy: for a gold question that is a miss.
+            rows.append({"id": q["id"], "to": q["to"], "question": q["question"], "expected": q["status"], "passed": False, "checks": {"status": False}, "policy": answer.trace[0], "searches": [], "seconds": round(time.time() - started, 2)})
+            print(f"FAIL {q['id']} [held by policy: {answer.scope}]", flush=True)
+            continue
         cited = [c.get("commit") for c in answer.citations]
         checks = {
             "status": answer.status == q["status"],
