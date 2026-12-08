@@ -5,6 +5,8 @@ hops deep, the owner's decision on an approval) arrives in the message under
 `metadata.relay`; the hub strips that key from anything a caller sends, so here it can be
 trusted. On Cloud Run the trust is enforced by IAM: only the hub's service account may invoke.
 """
+import asyncio
+import contextlib
 import hmac
 import json
 
@@ -21,12 +23,14 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from .config import Config
+from .research.cards import skills as card_skills
 from .spokesperson import ApprovalNeeded, Refused, Spokesperson
 
 
 class LiaisonExecutor(AgentExecutor):
-    def __init__(self, spokesperson: Spokesperson) -> None:
+    def __init__(self, spokesperson: Spokesperson, researcher=None) -> None:
         self.spokesperson = spokesperson
+        self.researcher = researcher
 
     async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
         updater = TaskUpdater(event_queue, context.task_id, context.context_id)
@@ -34,6 +38,14 @@ class LiaisonExecutor(AgentExecutor):
         await event_queue.enqueue_event(new_task_from_user_message(context.message))
         await updater.start_work()
         relay = MessageToDict(context.message.metadata).get("relay", {}) if context.message.HasField("metadata") else {}
+        # The owner asking their own Liaison is a research request: it goes out to teammates.
+        # Only the hub can say so (`self`), and only for the owner in person.
+        if relay.get("self") is True and self.researcher:
+            report = await self.researcher.answer(context.get_user_input())
+            await updater.add_artifact([Part(text=report.render())], name="answer")
+            await updater.add_artifact([Part(text=json.dumps(report.to_json(), ensure_ascii=False))], name="answer.json")
+            await updater.complete()
+            return
         answer = await self.spokesperson.answer(context.get_user_input(), relay.get("decision"), relay.get("policy"))
         if isinstance(answer, Refused):
             # Rejected, not failed: the Liaison works, it will not answer this.
@@ -74,14 +86,29 @@ def agent_card(config: Config) -> AgentCard:
     )
 
 
-def build_app(config: Config, spokesperson: Spokesperson) -> Starlette:
+def build_app(config: Config, spokesperson: Spokesperson, researcher=None) -> Starlette:
     card = agent_card(config)
     handler = DefaultRequestHandlerV2(
-        agent_executor=LiaisonExecutor(spokesperson), task_store=InMemoryTaskStore(), agent_card=card
+        agent_executor=LiaisonExecutor(spokesperson, researcher), task_store=InMemoryTaskStore(), agent_card=card
     )
+    published = {"skills": None}
+
+    async def publish_card() -> bool:
+        """Tells the hub which areas this Liaison can answer about, when that has changed."""
+        if not researcher:
+            return False
+        skills = card_skills(config.owner, spokesperson.store, spokesperson.repo)
+        if skills == published["skills"]:
+            return False
+        try:
+            await researcher.hub.publish_card({"skills": skills})
+        except Exception:  # the hub may not be up yet; the next upload or maintenance run tries again
+            return False
+        published["skills"] = skills
+        return True
 
     async def health(_request):
-        return JSONResponse({"ok": True, "owner": config.owner, "model": spokesperson.model.name, "backend": "hermes" if spokesperson.agent else "direct"})
+        return JSONResponse({"ok": True, "owner": config.owner, "model": spokesperson.model.name, "backend": "hermes" if spokesperson.agent else "direct", "researcher": bool(researcher)})
 
     async def internal_search(request):
         """The callback of the Hermes tool plugin. Not for the hub and not for anyone else:
@@ -101,12 +128,26 @@ def build_app(config: Config, spokesperson: Spokesperson) -> Starlette:
             stored = spokesperson.store.append(body["session"], body["turns"], await spokesperson.clock.now())
         except (ValueError, KeyError, TypeError) as e:
             return JSONResponse({"error": str(e) or "bad request"}, status_code=400)
+        await publish_card()
         return JSONResponse({"session": body["session"], "stored": stored, "last_sync": spokesperson.store.last_sync()})
 
     async def maintain(_request):
-        return JSONResponse({"summarized": await spokesperson.summarize_idle()})
+        return JSONResponse({"summarized": await spokesperson.summarize_idle(), "card_published": await publish_card()})
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_app):
+        async def announce():
+            for wait in (0, 1, 2, 4, 8, 15):
+                await asyncio.sleep(wait)
+                if await publish_card():
+                    return
+        task = asyncio.create_task(announce()) if researcher else None
+        yield
+        if task:
+            task.cancel()
 
     return Starlette(
+        lifespan=lifespan,
         routes=[
             Route("/health", health),
             Route("/ingest", ingest, methods=["POST"]),

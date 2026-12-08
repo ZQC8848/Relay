@@ -33,7 +33,7 @@ export function checkCardFields(body) {
     out.skills = body.skills.map((s) => {
       if (typeof s?.id !== 'string' || !/^[a-z0-9_-]{1,40}$/.test(s.id)) throw new Error('each skill needs an id of lower-case letters, digits, _ or -');
       if (typeof s.name !== 'string' || !s.name || s.name.length > 80) throw new Error(`skill ${s.id}: name is required, at most 80 characters`);
-      return { id: s.id, name: s.name, description: String(s.description ?? '').slice(0, 300), tags: (Array.isArray(s.tags) ? s.tags : []).slice(0, 8).map((t) => String(t).slice(0, 30)) };
+      return { id: s.id, name: s.name, description: String(s.description ?? '').slice(0, 300), tags: (Array.isArray(s.tags) ? s.tags : []).slice(0, 16).map((t) => String(t).slice(0, 30)) };
     });
   }
   return out;

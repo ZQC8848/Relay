@@ -1,8 +1,10 @@
 """The language model behind a Liaison.
 
-Four narrow jobs, each with a typed result, so the surrounding code can check the output
+Six narrow jobs, each with a typed result, so the surrounding code can check the output
 instead of trusting it:
 
+    plan        the owner's question + who answers what -> whom to ask (research/planner.py checks it)
+    scope       a second opinion on a question's disclosure scope (policy.py lets it only narrow)
     summarize   a finished session -> the four-part summary
     sufficient  is this evidence enough to answer, or should retrieval go a rung deeper
     compose     question + evidence -> {"claim", "citations"}
@@ -31,6 +33,7 @@ class Model(Protocol):
     async def compose(self, owner: str, question: str, evidence: list[dict], problems: list[str]) -> dict: ...
     async def supports(self, question: str, claim: str, commit: dict) -> bool: ...
     async def scope(self, question: str) -> str | None: ...
+    async def plan(self, question: str, directory: list[dict], limit: int) -> dict | None: ...
 
 
 class MockModel:
@@ -68,6 +71,10 @@ class MockModel:
 
     async def scope(self, question: str) -> str | None:
         """No second opinion: the rules in policy.py stand."""
+        return None
+
+    async def plan(self, question: str, directory: list[dict], limit: int) -> dict | None:
+        """No proposal: the rules in research/planner.py make the plan."""
         return None
 
 

@@ -52,6 +52,18 @@ class Repo:
             return ""
         return (self._git("show", "--stat", "--patch", "--format=%H%n%s%n%n%b", "--end-of-options", sha) or "")[:limit]
 
+    def paths(self, sha: str) -> list[str]:
+        """The files one commit changed."""
+        if not _SHA.match(sha):
+            return []
+        return [p for p in (self._git("show", "--name-only", "--format=", "--end-of-options", sha) or "").splitlines() if p.strip()]
+
+    def later_on(self, sha: str, paths: list[str]) -> list[dict]:
+        """Commits made after `sha` that changed any of `paths`, newest first."""
+        if not _SHA.match(sha) or not paths:
+            return []
+        return self._parse(self._git("log", f"--format={_FORMAT}", f"{sha}..HEAD", "--", *paths))
+
     def reverted_by(self, sha: str) -> dict | None:
         """The commit that reverts `sha`, if `git revert` recorded one."""
         full = self.resolve(sha)

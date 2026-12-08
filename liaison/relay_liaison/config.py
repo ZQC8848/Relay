@@ -17,6 +17,8 @@ class Config:
     hermes_url: str = "http://127.0.0.1:8742"
     hermes_key: str = ""
     internal_key: str = ""  # shared with the Hermes tool plugin, for its callback into this process
+    token: str = ""  # this Liaison's own hub credential (qcl...). With `workspace`, it turns the Researcher on
+    workspace: str = ""
     port: int = 8080
 
     @classmethod
@@ -34,5 +36,7 @@ class Config:
             hermes_url=os.environ.get("HERMES_URL", "http://127.0.0.1:8742"),
             hermes_key=os.environ.get("API_SERVER_KEY", ""),
             internal_key=os.environ.get("RELAY_INTERNAL_KEY", ""),
+            token=os.environ.get("LIAISON_TOKEN", ""),
+            workspace=os.environ.get("LIAISON_WORKSPACE", ""),
             port=port,
         )

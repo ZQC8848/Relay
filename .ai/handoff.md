@@ -10,7 +10,18 @@ P0 (spikes), P1 (skeleton) and P2 (hub A2A gateway) are done and pushed; P2 is o
 `p2/gateway` (commit `3434330`, no pull request yet). P3 (Spokesperson) is on
 `p3/spokesperson` (pushed, branched from `p2/gateway`; Hermes backend in `4303c58`). P4
 (disclosure policy, Discord approvals) is on `p4/disclosure`, pushed, branched from
-`p3/spokesperson`. None of the three branches has a pull request yet.
+`p3/spokesperson`. P5 (Researcher) is on `p5/researcher`, branched from `p4/disclosure`.
+None of the branches has a pull request yet.
+
+P5 delivered: `liaison/relay_liaison/researcher.py` and `research/` (planner, hub client,
+reply screen, card skills, reconcile). The hub marks an owner's question to their own
+Liaison `relay.self`; lists a member's tasks (`GET /ws/:id/tasks`) and tracks which finished
+ones the asker has been shown (`seenAt`); the directory carries card skills. The CLI has
+`ask "<question>"`, `tasks`, `task <id>`, and the SessionStart/UserPromptSubmit hook injects
+answers that finished while the member was away. Verified by `liaison/tests/test_research.py`
+(a stand-in hub over real Spokespersons) and by `tools/demo/research_scenario.py` on the
+local stack: 12/12 with the mock model and with DeepSeek on Vertex (results in
+`eval/results/research_conflict.*.json`).
 
 P3 delivered, end to end: a Claude Code Stop hook (`cli/qca2a.mjs`, `cli/session.mjs`)
 normalizes the new turns of a transcript, removes secrets on the member's machine (exact
@@ -74,7 +85,7 @@ GitHub for any branch.
 
 ## Next step
 
-P5 (Researcher). The bot token was pasted into a chat on 2026-12-08: reset it in the
+P6 (long-term memory and scheduled jobs). The bot token was pasted into a chat on 2026-12-08: reset it in the
 developer portal and add a new secret version before anything that matters depends on it.
 
 ## In flight / undecided
@@ -84,8 +95,12 @@ developer portal and add a new secret version before anything that matters depen
   not a second human account; say so in the report. The owner still has to create the bot.
 - Nothing calls `POST /admin/digest` on a schedule yet (same as the sweep). The design puts
   the approval queue in the morning briefing, which is P6; the digest is the hub half of it.
-- The Agent Card still lists one skill, `ask`. The design says a card's skills are its
-  answerable scopes; not done.
+- Card skills are now the owner's areas (directories and topic words), published by the
+  Liaison. The design said answerable scopes; areas are what the planner needs.
+- The Researcher runs only where a Liaison has a clone of the repository and a hub
+  credential: the local stack. The Liaison on Cloud Run has neither.
+- Late answers in the hook are covered by a CLI test, not yet seen in a live Claude Code session.
+- `minimal_scenario.py` now asks Alice's Liaison as Bo: Alice asking her own is research.
 
 - The Hermes path costs about five times the prompt tokens of the direct path (Hermes'
   system prompt on every call). Whether the deployed Liaisons run `hermes` or `direct` is

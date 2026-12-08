@@ -156,5 +156,14 @@ class VertexModel:
         return out.get("scope") if out and out.get("scope") in SCOPES else None
 
 
+    async def plan(self, question: str, directory: list[dict], limit: int) -> dict | None:
+        task = (f"A team member has a question about the team's project. Choose which teammates' assistants to ask, at most {limit}. Return "
+                '{"targets": [{"member": "<name from the list>", "question": "<what to ask that member>", "why": "<a few words>"}]}. '
+                "Choose only members whose topics relate to the question. Keep each question faithful to the original: "
+                "you may narrow it to that member's part, never add anything to it.")
+        topics = "\n".join(f"- {d['name']}: {', '.join(d['topics'])}" for d in directory)
+        return await self._json(task, f"question: {question[:1500]}\nmembers:\n{topics}", 400)
+
+
 def _shown(e: dict) -> str:
     return f"(commit {e['commit']}) {e['text']}" if e.get("commit") else f"({e['session']} turn {e['turn']}) {e.get('source') or e['text']}"

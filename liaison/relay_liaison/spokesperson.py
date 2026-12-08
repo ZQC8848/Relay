@@ -66,9 +66,12 @@ class Answer:
     trace: list[dict] = field(default_factory=list)
     transcript: str | None = None
     why: str = ""  # what the status label rests on; shown when the claim alone would mislead
+    dated: list[dict] = field(default_factory=list)
 
     def to_json(self) -> dict:
         out = {"claim": self.claim, "status": self.status, "citations": self.citations, "as_of": self.as_of, "confidence": self.confidence, "withheld": self.withheld}
+        if self.dated:  # the same citations, each with the moment its evidence dates from
+            out["citations"] = self.dated
         return {**out, "transcript": self.transcript} if self.transcript else out
 
     def render(self) -> str:
@@ -174,4 +177,8 @@ class Spokesperson:
             session = next(c["session"] for c in cited if "session" in c) if any("session" in c for c in cited) else None
             if session:
                 transcript = f"Transcript of {session}:\n" + "\n".join(f"{t['role']}: {t['text']}" for t in self.store.turns(session))
-        return Answer(claim.strip()[:1200], ruling["status"], cited, as_of, confidence, withheld, trace, transcript, ruling["why"])
+        dated = []
+        for c in cited:
+            source = self.repo.resolve(c["commit"]) if "commit" in c else self.store.turn(c["session"], c["turn"])
+            dated.append({**c, **({"at": source["at"]} if source else {})})
+        return Answer(claim.strip()[:1200], ruling["status"], cited, as_of, confidence, withheld, trace, transcript, ruling["why"], dated)

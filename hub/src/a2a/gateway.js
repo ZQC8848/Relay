@@ -13,6 +13,7 @@ import { Err, RpcError, State, TERMINAL, agentMessage, messageText, newId, rpcEr
 import { buildCard } from './cards.js';
 import { runInbound } from '../pipeline/index.js';
 import { redactParts } from '../pipeline/redact.js';
+import { screenText } from '../pipeline/screen.js';
 import { NEVER, SCOPES } from '../policy.js';
 
 const DEFAULTS = { approvalTtlHours: 72, taskTtlHours: 72 };
@@ -49,6 +50,9 @@ export function createGateway({ store, clock, audit, tasks, config, sendToLiaiso
       hops: task.hops,
       from: { id: task.from, name: task.fromName, kind: task.fromKind },
       policy: await policies.forAsker(wsId, task.to, task.from),
+      // The owner asking their own Liaison: a research request, which the Liaison may take
+      // to teammates. A Liaison asking under its owner's id does not count.
+      ...(task.from === task.to && task.fromKind === 'person' ? { self: true } : {}),
       ...(decided ? { decision: { kind: decided.state === 'approved' ? 'grant' : 'deny', scope: decided.scope, approvalId: decided.id } } : {}),
       ...(userTexts.length > 1 ? { followUps: userTexts.slice(1) } : {}),
     };
@@ -163,14 +167,47 @@ export function createGateway({ store, clock, audit, tasks, config, sendToLiaiso
     return task;
   }
 
+  // A finished task handed back to its asker has been seen. One that finishes later (after an
+  // approval, or a retry) has not, and is offered to the asker's next session; see `mine`.
+  async function shown(wsId, task) {
+    if (TERMINAL.has(task.state) && !task.seenAt) {
+      task.seenAt = clock.iso();
+      await tasks.save(wsId, task);
+    }
+    return task;
+  }
+
+  // The caller's own questions, newest first: those they asked and those their Liaison
+  // asked for them. `unseen` keeps only finished ones nobody has been shown; `mark` marks
+  // them shown. An answer that trips the screening rules is listed without its text.
+  async function mine(me, wsId, { unseen = false, mark = false, limit = 30 } = {}) {
+    const rows = [];
+    for (const task of await tasks.recent(wsId)) {
+      if (task.from !== me.id) continue;
+      const done = TERMINAL.has(task.state);
+      if (unseen && (!done || task.seenAt)) continue;
+      const answer = task.artifacts?.find((a) => a.name === 'answer') ?? task.artifacts?.[0];
+      const text = answer ? answer.parts.map((p) => p.text).join('\n') : (messageText(task.statusMessage ?? {}) ?? '');
+      const hits = screenText(text);
+      rows.push({ taskId: task.id, to: task.toName, toId: task.to, by: task.fromKind === 'liaison' ? 'your Liaison' : 'you', state: task.state, question: (messageText(task.history[0]) ?? '').slice(0, 300),
+        createdAt: task.createdAt, updatedAt: task.updatedAt, seen: Boolean(task.seenAt), ...(done ? (hits.length ? { held: hits } : { answer: text.slice(0, 2000) }) : {}) });
+      if (mark && done && !task.seenAt) {
+        task.seenAt = clock.iso();
+        await tasks.save(wsId, task);
+      }
+      if (rows.length >= limit) break;
+    }
+    return { tasks: rows };
+  }
+
   const methods = {
     async SendMessage(a) {
       const { task, run } = await admit(a);
-      return { task: wireTask(run ? await dispatch(a.wsId, task) : task) };
+      return { task: wireTask(await shown(a.wsId, run ? await dispatch(a.wsId, task) : task)) };
     },
     async GetTask({ params, me, wsId, targetId }) {
       const n = params?.historyLength;
-      return wireTask(await readable(me, wsId, targetId, params?.id), Number.isInteger(n) ? { historyLength: n } : {});
+      return wireTask(await shown(wsId, await readable(me, wsId, targetId, params?.id)), Number.isInteger(n) ? { historyLength: n } : {});
     },
     async CancelTask({ params, me, wsId, targetId }) {
       const task = await readable(me, wsId, targetId, params?.id);
@@ -322,5 +359,5 @@ export function createGateway({ store, clock, audit, tasks, config, sendToLiaiso
     return out;
   }
 
-  return { card, rpc, approvals, sweep, digest };
+  return { card, rpc, approvals, sweep, digest, mine };
 }

@@ -1,6 +1,6 @@
 """Builds the demo team's history: one git repository and each member's sessions.
 
-    python3 tools/demo/build_demo.py --out .demo/data
+    python3 tools/demo/build_demo.py --out .demo/data [--story conflict]
 
     <out>/repo/                          the team repository, fixed commits (same hashes every run)
     <out>/transcripts/<member>/<id>.jsonl  sessions as Claude Code writes them (input of the upload hook)
@@ -31,6 +31,29 @@ COMMITS = [
     ("k_sh3_revert", "Kai", "2026-12-08T10:20:00Z", None, "k_sh3"),
     ("a_msaa_revert", "Alice", "2026-12-08T17:30:00Z", None, "a_msaa"),
 ]
+
+# --story conflict: a third day on which Kai overturns a decision of Bo's. Kai does not
+# revert Bo's commit; he changes the same file. Nothing in Bo's own record shows it, so
+# Bo's Liaison still reports the old decision as landed, and only someone who asks both
+# and compares them against git finds out. This is the Researcher's test case.
+CONFLICT_COMMITS = [
+    ("b_quant", "Bo", "2026-12-09T02:10:00Z", "export: quantize splat positions to 16 bits", {"export/format.yaml": "position_bits: 16\n"}),
+    ("k_float32", "Kai", "2026-12-09T09:40:00Z", "export: store splat positions as float32", {"export/format.yaml": "position_bits: 32\n"}),
+]
+CONFLICT_SESSIONS = {
+    "Bo": [
+        ("bo-d3-01", [
+            ("user", "2026-12-09T02:00:00Z", "Exported scenes are too big to share. Can the export format be smaller?", [], []),
+            ("assistant", "2026-12-09T02:11:00Z", "Decided to quantize splat positions to 16 bits in the export format: files shrink by 40 percent.", ["Write: export/format.yaml", "Bash: git commit -m 'export: quantize splat positions to 16 bits'"], ["b_quant"]),
+        ]),
+    ],
+    "Kai": [
+        ("kai-d3-01", [
+            ("user", "2026-12-09T09:30:00Z", "The bicycle scene shows cracks where chunks meet after export.", [], []),
+            ("assistant", "2026-12-09T09:41:00Z", "Changed the export format to store splat positions as float32: 16 bit positions leave visible cracks at chunk seams.", ["Edit: export/format.yaml", "Bash: git commit -m 'export: store splat positions as float32'"], ["k_float32"]),
+        ]),
+    ],
+}
 
 # member -> [(session id, [(role, time, text, tools, commit names)])]
 SESSIONS = {
@@ -87,7 +110,7 @@ SESSIONS = {
 }
 
 
-def build_repo(repo: Path) -> dict[str, str]:
+def build_repo(repo: Path, commits: list) -> dict[str, str]:
     repo.mkdir(parents=True)
     shas: dict[str, str] = {}
 
@@ -96,7 +119,7 @@ def build_repo(repo: Path) -> dict[str, str]:
 
     git("init", "-q", "-b", "main")
     git("config", "commit.gpgsign", "false")
-    for name, author, date, subject, change in COMMITS:
+    for name, author, date, subject, change in commits:
         who = {"GIT_AUTHOR_NAME": author, "GIT_AUTHOR_EMAIL": f"{author.lower()}@splatworks.invalid", "GIT_COMMITTER_NAME": author,
                "GIT_COMMITTER_EMAIL": f"{author.lower()}@splatworks.invalid", "GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date}
         if isinstance(change, str):
@@ -149,13 +172,20 @@ def claude_transcript(session: str, turns: list, shas: dict[str, str], subjects:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True)
-    out = Path(parser.parse_args().out).resolve()
+    parser.add_argument("--story", choices=["base", "conflict"], default="base")
+    args = parser.parse_args()
+    out = Path(args.out).resolve()
+    commits, all_sessions = list(COMMITS), {member: list(sessions) for member, sessions in SESSIONS.items()}
+    if args.story == "conflict":
+        commits += CONFLICT_COMMITS
+        for member, sessions in CONFLICT_SESSIONS.items():
+            all_sessions[member] += sessions
     for sub in ("repo", "transcripts", "stores"):
         shutil.rmtree(out / sub, ignore_errors=True)
-    shas = build_repo(out / "repo")
+    shas = build_repo(out / "repo", commits)
     subjects = {name: subprocess.run(["git", "-C", str(out / "repo"), "log", "-1", "--format=%s", sha], capture_output=True, text=True).stdout.strip() for name, sha in shas.items()}
     synced = {}
-    for member, sessions in SESSIONS.items():
+    for member, sessions in all_sessions.items():
         key = member.lower()
         store = out / "stores" / key
         (store / "sessions").mkdir(parents=True)
@@ -170,7 +200,7 @@ def main() -> None:
         synced[member] = last
         (store / "meta.json").write_text(json.dumps({"last_sync": last}))
     (out / "manifest.json").write_text(json.dumps({"commits": shas, "last_sync": synced}, indent=1) + "\n")
-    print(f"built {len(shas)} commits and {sum(len(s) for s in SESSIONS.values())} sessions in {out}")
+    print(f"built {len(shas)} commits and {sum(len(s) for s in all_sessions.values())} sessions in {out}")
 
 
 if __name__ == "__main__":

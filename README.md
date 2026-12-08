@@ -11,7 +11,7 @@ CSCI 599 (Agentic AI, Fall 2026) final capstone. Individual project.
 
 ## Status
 
-Spokesperson stage (P3). What runs today:
+Researcher stage (P5). What runs today:
 
 - the hub from M1 (workspaces, members, broadcasts) plus a clock that tests and demos can
   move, and scheduled presence per member time zone;
@@ -36,9 +36,14 @@ Spokesperson stage (P3). What runs today:
   never looser; "always allow" rules take two confirmations; credentials and personal data
   are refused under every preset;
 - approvals on Discord: a message with Approve, Deny and Always allow buttons in the
-  owner's private channel, urgent requests at once and the rest in a digest.
+  owner's private channel, urgent requests at once and the rest in a digest;
+- the Researcher: a member asks their own Liaison (`qca2a ask "<question>"`); it plans whom
+  to ask from the team's Agent Cards, asks them through the hub, screens and checks what
+  comes back, and when git shows that one answer was overtaken by somebody else's later
+  change it asks once more and reports the newest conclusion with the reason. Answers that
+  arrive later (after an approval) are shown at the start of the member's next session.
 
-Not built yet: planning (the Researcher), long-term memory and scheduled jobs, the full
+Not built yet: long-term memory and scheduled jobs, the full
 evaluation harness, cloud deployment. Discord approvals have been run with a real bot against the hub on Cloud Run;
 a click from the wrong channel is tested with signed, constructed clicks only. The full design is in [docs/design.html](docs/design.html) (open it in a
 browser).
@@ -56,6 +61,9 @@ docker compose up --build -d                        # or, without Docker: tools/
 liaison/.venv/bin/python tools/demo/minimal_scenario.py
 docker compose down
 
+DEMO_STORY=conflict tools/demo/up-local.sh &        # the same team plus a day on which Kai overturns Bo
+liaison/.venv/bin/python tools/demo/research_scenario.py   # plan, dispatch, conflict, follow-up, revise
+
 liaison/.venv/bin/python eval/run_gold.py           # ten questions with known answers, mock model
 VERTEX_PROJECT=<project> liaison/.venv/bin/python eval/run_gold.py --model vertex:deepseek-ai/deepseek-v4.1-flash-maas
 ```
@@ -63,6 +71,25 @@ VERTEX_PROJECT=<project> liaison/.venv/bin/python eval/run_gold.py --model verte
 Tests: `cd hub && npm test`, `npm test` (CLI), `cd liaison && .venv/bin/pytest`, and
 `liaison/.venv/bin/python hub/test/a2a.sdk.test.py` (transcript upload through to a cited
 answer, with the official A2A SDK client as the asker; it starts its own hub and Liaison).
+
+### The Researcher
+
+```sh
+qca2a ask "What precision do splat positions have in the export format?"
+qca2a tasks                # your questions and the ones your Liaison asked for you
+qca2a task <task-id>       # read one again
+```
+
+One argument is a question for your own Liaison. It needs its own hub credential
+(`LIAISON_TOKEN`, `LIAISON_WORKSPACE`); without one it answers from your own record as
+before. The answer is one conclusion with its sources, what was revised and why, who is
+still owed an approval, and who was asked. The full trace is in the task's `answer.json`.
+
+The limits are fixed: three targets, one round of follow-ups, two follow-up questions.
+How a contradiction is found, and what the rule misses, is in
+[.ai/decisions/researcher-by-git.md](.ai/decisions/researcher-by-git.md). The scenario above
+is one constructed story that the rule was written for; it shows the path works, not how
+often it would be right.
 
 ### Disclosure policy
 

@@ -92,7 +92,9 @@ async def main() -> None:
 
             for owner, url in LIAISONS.items():
                 question, expected, status, synced = QUESTIONS[owner]
-                card, task = await ask(http, url, question)
+                # Asked by a teammate: a member's question to their own Liaison is a research
+                # request and goes out to the team instead (tools/demo/research_scenario.py).
+                card, task = await ask(http, url, question, who="Bo" if owner == "Alice" else "Alice")
                 text = task.artifacts[0].parts[0].text if task and task.artifacts else ""
                 check(f"through the hub, {owner}'s Liaison answers from {owner}'s sessions: {status}, cited, as of the last sync",
                       card.supported_interfaces[0].url == url and card.name == f"{owner}'s Liaison" and task.status.state == TaskState.TASK_STATE_COMPLETED

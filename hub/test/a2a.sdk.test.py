@@ -156,7 +156,7 @@ async def main() -> None:
             structured = json.loads(task.artifacts[1].parts[0].text)
             check("the same answer arrives as JSON with the designed fields",
                   task.artifacts[1].name == "answer.json" and structured["status"] == "landed" and structured["confidence"] == "high"
-                  and {"commit": sha, "quote": "cache: store splat tiles in Redis with a 15 minute TTL"} in structured["citations"]
+                  and {"commit": sha, "quote": "cache: store splat tiles in Redis with a 15 minute TTL", "at": "2026-12-08T03:20:00Z"} in structured["citations"]
                   and sorted(structured) == ["as_of", "citations", "claim", "confidence", "status", "withheld"])
 
             got = await once.get_task(GetTaskRequest(id=task.id))

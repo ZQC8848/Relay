@@ -30,6 +30,7 @@
 //   PUT  /ws/:id/liaison/card        { description, skills }  what the caller's own Liaison says about itself
 //   POST /ws/:id/sessions            { session, turns }  the caller's own work history, relayed to their Liaison (person only)
 //   POST /me/acl                     { mode: workspace|allowlist|closed, allow: [member names] }   (person only)
+//   GET  /ws/:id/tasks[?unseen=1&mark=1]  the caller's own questions and their answers   (person only)
 //   GET  /ws/:id/approvals           requests waiting for the caller's decision          (person only)
 //   POST /ws/:id/approvals/:taskId   { decision: approve|deny, rule?: propose|confirm, proposal? }   (person only)
 //   GET  /ws/:id/policy              the caller's disclosure policy: preset and standing rules     (person only)
@@ -330,7 +331,7 @@ export function createApp(store, { adminToken, clock = createClock(), publicUrl,
       const rows = [];
       for (const [id, name] of Object.entries(ws.members)) {
         const l = await store.get(`workspaces/${wsId}/liaisons/${id}`);
-        if (l?.url) rows.push({ member: id, name, description: l.description ?? null, url: `${baseUrl(req)}${gatewayPath(wsId, id)}`, card: `${baseUrl(req)}${gatewayPath(wsId, id)}${AGENT_CARD_PATH}` });
+        if (l?.url) rows.push({ member: id, name, description: l.description ?? null, skills: l.skills ?? [], url: `${baseUrl(req)}${gatewayPath(wsId, id)}`, card: `${baseUrl(req)}${gatewayPath(wsId, id)}${AGENT_CARD_PATH}` });
       }
       return { liaisons: rows.sort((a, b) => a.name.localeCompare(b.name)) };
     }
@@ -375,6 +376,7 @@ export function createApp(store, { adminToken, clock = createClock(), publicUrl,
       await audit.record(wsId, { type: 'ingest', verdict: redacted ? 'redact' : 'allow', from: me.id, to: me.id, session, turns: turns.length, bytes: Buffer.byteLength(JSON.stringify(turns)), ...(redacted ? { detail: redacted } : {}) });
       return { session, stored: out.stored, lastSync: out.last_sync };
     }
+    if (route === 'GET tasks') return gateway.mine(me, wsId, { unseen: url.searchParams.get('unseen') === '1', mark: url.searchParams.get('mark') === '1' });
     if (route === 'GET approvals') {
       if (me.kind !== 'person') throw new HttpError(403, 'approvals belong to the member in person, not to a Liaison');
       return { approvals: await gateway.approvals.list(me, wsId) };
