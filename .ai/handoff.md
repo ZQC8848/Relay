@@ -8,7 +8,8 @@
 
 P0 (spikes), P1 (skeleton) and P2 (hub A2A gateway) are done and pushed; P2 is on
 `p2/gateway` (commit `3434330`, no pull request yet). P3 (Spokesperson) is on
-`p3/spokesperson`, branched from `p2/gateway`, not yet committed.
+`p3/spokesperson` (commit `18ecf00`, pushed, branched from `p2/gateway`). The Hermes backend
+is in the working tree of `p3/spokesperson`, not yet committed.
 
 P3 delivered, end to end: a Claude Code Stop hook (`cli/qca2a.mjs`, `cli/session.mjs`)
 normalizes the new turns of a transcript, removes secrets on the member's machine (exact
@@ -26,23 +27,31 @@ repository with fixed commit hashes and three members' sessions. Ten gold questi
 `eval/scenarios/spokesperson_gold.json`; `eval/run_gold.py` runs them and writes
 `eval/results/`.
 
-Verified: hub 28 tests, CLI 6, Liaison 14; `hub/test/a2a.sdk.test.py` 25/25 (transcript
-upload through to a cited answer, SDK client as the asker); minimal scenario 11/11 on
-docker compose and `up-local.sh`; gold questions 10/10 on the mock model and 10/10 on
-DeepSeek V4.1 Flash through Vertex AI (43 calls, about 11k tokens).
+The Hermes backend (`LIAISON_BACKEND=hermes`): Hermes does the searching and writes the
+draft through one tool, `relay_search`; the citation check, the status rule and approvals
+are unchanged. Decision: [hermes-does-research](decisions/hermes-does-research.md). Pieces:
+`liaison/relay_liaison/hermes_agent.py` (one question, one run), `vertex_proxy.py` (adds
+the Google token), `liaison/hermes/` (config, the tool plugin, `start.sh`),
+`liaison/Dockerfile.hermes`. The default backend is still `direct`.
 
-Not verified: the Stop hook inside a live Claude Code session (it is driven with the hook
-JSON on stdin and with generated transcripts; real transcripts were only inspected for
-shape); anything on Firestore or Cloud Run; CI on GitHub for either branch.
+Verified: hub 28 tests, CLI 6, Liaison 30; `hub/test/a2a.sdk.test.py` 25/25; minimal
+scenario 11/11 on docker compose and `up-local.sh`; gold questions 10/10 on the mock
+model, 10/10 on DeepSeek V4.1 Flash called directly, and 10/10 with Hermes v0.22.7 driving
+the same model (`eval/run_gold.py --backend hermes`). In the Hermes run the proxy saw one
+tool offered, `relay_search`. A Hermes-backed Liaison was also asked over A2A on this
+machine (`liaison/hermes/start.sh --with-liaison`): a cited answer, an injection attempt
+that did nothing, a raw-transcript request that went to input-required.
 
-Not done in P3: the Hermes backend. The Liaison is still a plain A2A server that calls the
-model directly through `relay_liaison/model.py`. The plan's row "hand the task to Hermes"
-is open; decide whether Hermes wraps the Spokesperson or the four model jobs become its tools.
+Not verified: the Hermes image answering with a real model. It builds, its three processes
+start as `nobody`, the gateway accepts a run, and neither the gateway nor the search
+callback is reachable from outside the container; but a container on this machine has no
+Google credentials, so the model call inside it waits for Cloud Run. Also not verified: the
+Stop hook inside a live Claude Code session; anything on Firestore or Cloud Run; CI on
+GitHub for either branch.
 
 ## Next step
 
-P4 (disclosure policy, Discord approvals), or the Hermes port first if the Liaison is to be
-Hermes before more is built on it.
+P4 (disclosure policy, Discord approvals).
 
 ## In flight / undecided
 
@@ -50,6 +59,16 @@ Hermes before more is built on it.
   channel identifies the member. A non-owner click is tested with a constructed interaction,
   not a second human account; say so in the report. The owner still has to create the bot.
 
+- The Hermes path costs about five times the prompt tokens of the direct path (Hermes'
+  system prompt on every call). Whether the deployed Liaisons run `hermes` or `direct` is
+  open; the evaluation can report both.
+- `compose.yaml` and `up-local.sh` still start `direct` Liaisons. A Hermes variant of the
+  demo needs credentials in the container (a mounted token or a service account key) or has
+  to run as processes on the host.
+- The gold questions passed 8/10 on the first Hermes run. Both misses were the status rule
+  being asked about a side remark in a longer claim; the `supports` question now asks about
+  the question, and Hermes is told to answer only what was asked. Adjusted after seeing
+  results, like the earlier fix.
 - Nothing calls `POST /admin/sweep` on a schedule yet; Cloud Scheduler does at deployment.
   Until then approvals expire only when someone tries to decide them or the sweep is run by hand.
 - With a real model the claim sentence can describe the state before a reversal ("training

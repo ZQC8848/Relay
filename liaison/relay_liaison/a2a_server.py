@@ -5,6 +5,7 @@ hops deep, the owner's decision on an approval) arrives in the message under
 `metadata.relay`; the hub strips that key from anything a caller sends, so here it can be
 trusted. On Cloud Run the trust is enforced by IAM: only the hub's service account may invoke.
 """
+import hmac
 import json
 
 from google.protobuf.json_format import MessageToDict
@@ -76,7 +77,18 @@ def build_app(config: Config, spokesperson: Spokesperson) -> Starlette:
     )
 
     async def health(_request):
-        return JSONResponse({"ok": True, "owner": config.owner, "model": spokesperson.model.name})
+        return JSONResponse({"ok": True, "owner": config.owner, "model": spokesperson.model.name, "backend": "hermes" if spokesperson.agent else "direct"})
+
+    async def internal_search(request):
+        """The callback of the Hermes tool plugin. Not for the hub and not for anyone else:
+        it needs the key that only the plugin in the same container was given."""
+        if not spokesperson.agent or not config.internal_key or not hmac.compare_digest(request.headers.get("x-relay-internal", ""), config.internal_key):
+            return JSONResponse({"error": "not found"}, status_code=404)
+        try:
+            body = await request.json()
+        except ValueError:
+            return JSONResponse({"error": "body is not JSON"}, status_code=400)
+        return JSONResponse(spokesperson.agent.search(body.get("rung"), body.get("query")))
 
     async def ingest(request):
         """Turns of one session, already normalized and redacted by the owner's client."""
@@ -95,6 +107,7 @@ def build_app(config: Config, spokesperson: Spokesperson) -> Starlette:
             Route("/health", health),
             Route("/ingest", ingest, methods=["POST"]),
             Route("/maintain", maintain, methods=["POST"]),
+            Route("/internal/search", internal_search, methods=["POST"]),
             *create_agent_card_routes(card),
             *create_jsonrpc_routes(handler, "/"),
         ]

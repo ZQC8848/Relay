@@ -26,9 +26,12 @@ Spokesperson stage (P3). What runs today:
   summaries, transcripts and git, cites the turns and commits it relies on, has every
   citation checked, and labels the claim landed, discussed only or reversed by what git
   and later sessions show;
+- an optional Hermes backend: a [Hermes](https://github.com/NousResearch/hermes-agent)
+  agent with exactly one tool does the searching and writes the draft, and the same
+  checks run on what it returns;
 - `qca2a ask`, `approvals`, `approve` and `deny` from the command line.
 
-Not built yet: the Hermes backend for the Liaison, the full disclosure policy and the
+Not built yet: the full disclosure policy and the
 Discord approval flow, planning, memory, the evaluation harness beyond ten gold questions,
 cloud deployment. The full design is in [docs/design.html](docs/design.html) (open it in a
 browser).
@@ -53,6 +56,28 @@ VERTEX_PROJECT=<project> liaison/.venv/bin/python eval/run_gold.py --model verte
 Tests: `cd hub && npm test`, `npm test` (CLI), `cd liaison && .venv/bin/pytest`, and
 `liaison/.venv/bin/python hub/test/a2a.sdk.test.py` (transcript upload through to a cited
 answer, with the official A2A SDK client as the asker; it starts its own hub and Liaison).
+
+### The Liaison on Hermes
+
+By default a Liaison calls the model itself (`LIAISON_BACKEND=direct`). With
+`LIAISON_BACKEND=hermes` a Hermes agent decides what to search and writes the draft; the
+citation check, the status rule and approvals are the same. Why it is split this way:
+[.ai/decisions/hermes-does-research.md](.ai/decisions/hermes-does-research.md).
+
+It needs Hermes v0.22.7 (set `HERMES_BIN` to its executable) and a Google Cloud project
+with the model enabled (`gcloud auth login` locally; the service account on Cloud Run).
+
+```sh
+# the ten gold questions, answered through Hermes
+VERTEX_PROJECT=<project> HERMES_BIN=<path>/hermes liaison/.venv/bin/python eval/run_gold.py \
+  --backend hermes --model vertex:deepseek-ai/deepseek-v4.1-flash-maas
+
+# one Liaison with its Hermes beside it (also needs the LIAISON_* variables and HUB_URL)
+VERTEX_PROJECT=<project> HERMES_BIN=<path>/hermes liaison/hermes/start.sh --with-liaison
+
+# the same as a container image (1.1 GB; installs Hermes from its pinned tag)
+docker build -f liaison/Dockerfile.hermes -t relay-liaison-hermes liaison
+```
 
 ## Layout
 

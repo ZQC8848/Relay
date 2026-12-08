@@ -247,3 +247,22 @@ def test_make_model():
     assert make_model("mock").name == "mock"
     with pytest.raises(ValueError):
         make_model("gpt-9")
+
+
+async def test_a_model_that_times_out_falls_back_to_rules_and_is_counted(monkeypatch):
+    from relay_liaison import vertex
+
+    async def slow(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "metadata.google.internal":
+            return httpx.Response(200, json={"access_token": "t"})
+        raise httpx.ReadTimeout("slow", request=request)
+
+    async def no_sleep(_seconds):
+        return None
+
+    monkeypatch.setenv("VERTEX_PROJECT", "proj-1")
+    monkeypatch.setattr(vertex.asyncio, "sleep", no_sleep)
+    model = vertex.VertexModel("vendor/model-x", http=httpx.AsyncClient(transport=httpx.MockTransport(slow)))
+    commit = {"sha": "abc1234", "subject": "cache: store splat tiles in Redis", "body": ""}
+    assert await model.supports("Is the tile cache in Redis?", "Splat tiles are cached in Redis.", commit) is True  # the rule's answer
+    assert model.failures == 1 and model.calls == 0

@@ -23,7 +23,8 @@ from .clock import Clock
 from .model import Model
 from .retrieval import citations as citation_check
 from .retrieval.git_verify import verify
-from .retrieval.ladder import climb
+from .hermes_agent import HermesFailed
+from .retrieval.ladder import climb, search_rung
 from .retrieval.repo import Repo
 from .store import SessionStore
 
@@ -73,7 +74,10 @@ def _key(citation: dict) -> tuple:
 
 
 class Spokesperson:
-    def __init__(self, owner: str, store: SessionStore, repo: Repo, model: Model, clock: Clock) -> None:
+    def __init__(self, owner: str, store: SessionStore, repo: Repo, model: Model, clock: Clock, agent=None) -> None:
+        # `agent` is a HermesAgent. With one, the agent searches and writes the draft; without,
+        # the ladder climbs on its own and `model` writes it. Checking and labelling are the same.
+        self.agent = agent
         self.owner = owner
         self.store = store
         self.repo = repo
@@ -100,14 +104,27 @@ class Spokesperson:
 
         await self.summarize_idle()
         as_of = self.store.last_sync() or await self.clock.now()
-        evidence, trace = await climb(question, self.owner, self.store, self.repo, self.model)
-        if not evidence:
-            return Answer(f"I have no record of {self.owner} working on that.", "unknown", [], as_of, "low", withheld, trace)
+        if self.agent:
+            evidence, trace = [], []
+        else:
+            evidence, trace = await climb(question, self.owner, self.store, self.repo, self.model)
+            if not evidence:
+                return Answer(f"I have no record of {self.owner} working on that.", "unknown", [], as_of, "low", withheld, trace)
 
-        # Compose, then check the citations; one retry that tells the model what was wrong.
+        # Compose, then check the citations; one retry that tells the writer what was wrong.
         claim, cited, problems = "", [], []
         for attempt in range(1, MAX_ATTEMPTS + 1):
-            draft = await self.model.compose(self.owner, question, evidence, problems)
+            if self.agent:
+                try:
+                    draft, evidence, searches = await self.agent.research(self.owner, question, lambda rung, query: search_rung(rung, query, self.owner, self.store, self.repo), problems)
+                except HermesFailed as e:
+                    # A failed run is said as a failure. "No record" would be a claim about the owner's work.
+                    return Answer(f"I could not look this up just now ({e}). Ask again, or ask {self.owner} directly.", "unknown", [], as_of, "low", withheld, trace + e.trace)
+                trace += searches
+                if not evidence or (not draft.get("claim") and not draft.get("citations")):
+                    return Answer(f"I have no record of {self.owner} working on that.", "unknown", [], as_of, "low", withheld, trace)
+            else:
+                draft = await self.model.compose(self.owner, question, evidence, problems)
             claim = draft.get("claim") if isinstance(draft, dict) else None
             cited, problems = citation_check.check(draft.get("citations") if isinstance(draft, dict) else [], self.store, self.repo)
             if not isinstance(claim, str) or not claim.strip():

@@ -55,6 +55,15 @@ def _ref(e: dict) -> str:
     return f"commit {e['commit']}" if e.get("commit") else f"{e['session']}#{e['turn']}"
 
 
+RUNGS = ("summaries", "transcripts", "git")
+
+
+def search_rung(rung: str, query: str, owner: str, store: SessionStore, repo: Repo) -> list[dict]:
+    """The best matches for `query` on one rung. Used when an agent, not `climb`, picks the rungs."""
+    load = {"summaries": lambda: _summary_items(store), "transcripts": lambda: _turn_items(store), "git": lambda: _commit_items(repo, owner)}[rung]
+    return _rank(terms(query, drop={owner.lower()}), load())
+
+
 async def climb(question: str, owner: str, store: SessionStore, repo: Repo, model: Model) -> tuple[list[dict], list[dict]]:
     """Returns (evidence, trace). Evidence is best first and may be empty."""
     asked = terms(question, drop={owner.lower()})
