@@ -321,7 +321,7 @@ pre { overflow-x: auto; background: var(--surface); border: 1px solid var(--line
       <h3>Multi-agent collaboration over A2A <span class="pill core">core</span></h3>
       <dl>
         <dt>Depth reference</dt><dd>Agent Card, messages, task lifecycle.</dd>
-        <dt>Design</dt><dd>Each Liaison publishes an A2A Agent Card whose skills are its answerable scopes. The hub serves each card with its own gateway URL, so callers speak standard A2A JSON-RPC (<code>message/send</code>, <code>tasks/get</code>, <code>tasks/cancel</code>) and the relay is transparent. Tasks use the protocol states submitted, working, input-required, completed, rejected, canceled and failed. The server side of each Liaison is built on the official A2A SDK so messages conform to the spec rather than a home-made format.</dd>
+        <dt>Design</dt><dd>Each Liaison publishes an A2A Agent Card whose skills are its answerable scopes. The hub serves each card with its own gateway URL, so callers speak standard A2A JSON-RPC (<code>SendMessage</code>, <code>GetTask</code>, <code>CancelTask</code> in protocol v1.0) and the relay is transparent. Tasks use the protocol states submitted, working, input-required, completed, rejected, canceled and failed. The server side of each Liaison is built on the official A2A SDK so messages conform to the spec rather than a home-made format.</dd>
         <dt>Demo trigger</dt><dd>Alice's question fans out to two Liaisons; one completes, one enters input-required, then completes after approval. The card JSON and task state changes are shown on screen.</dd>
         <dt>Code</dt><dd><code>hub/src/a2a/</code>, <code>liaison/a2a_server.py</code></dd>
       </dl>
@@ -569,7 +569,7 @@ pre { overflow-x: auto; background: var(--surface); border: 1px solid var(--line
           <tr><td>Workspace</td><td>One git worktree of the demo repository per member; each commits with its own <code>user.name</code>, so git history has three real authors for verification to check</td></tr>
           <tr><td>Session store</td><td>Claude Code keeps transcripts per directory, so three worktrees give three independent session stores</td></tr>
           <tr><td>Hook identity</td><td><code>qca2a enable --home &lt;dir&gt;</code> writes <code>QCA2A_HOME</code> into the hook command, so a conversation opened in Bo's worktree always uploads as Bo. This is a required change to the M1 client</td></tr>
-          <tr><td>Approval account</td><td>Three Discord test accounts, each signed in through its own Chrome profile, so "only the owner can approve" is shown rather than assumed</td></tr>
+          <tr><td>Approval account</td><td>One Discord account, one bot, three private channels (one per member). The channel identifies the member; the hub still checks the clicking user against that member's approver list. A click by a non-owner cannot be staged with one account, so that case is tested with a constructed interaction carrying another user ID, and reported as such</td></tr>
         </tbody>
       </table>
     </div>
@@ -614,7 +614,7 @@ pre { overflow-x: auto; background: var(--surface); border: 1px solid var(--line
     <h3>Recording-day checklist</h3>
     <ol class="flow">
       <li>Run the reset script: clear tasks and ledger, load the demo scenario, set the virtual clock to the start.</li>
-      <li>Warm all three Liaison Instances; confirm the Discord bots are online and the demo console is connected.</li>
+      <li>Warm all three Liaison Instances; confirm the Discord bot is online and the demo console is connected.</li>
       <li>Record chapter by chapter, switching to the chapter's OBS scene first; reset and re-record any chapter that goes wrong.</li>
       <li>Review each chapter right away for exposed secrets: environment variables, <code>.env</code>, bot tokens, API keys, the hub admin token. Only test accounts appear on screen.</li>
       <li>Edit, add narration and captions, label cuts, and keep all raw recordings.</li>
