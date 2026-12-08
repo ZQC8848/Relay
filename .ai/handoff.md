@@ -38,10 +38,9 @@ task store: settle how long approvals are held (below) and write it into the des
   holds the task at input-required and starts a new Liaison run with the grant when the
   owner answers. Not yet written into the design document.
 
-- Liaison model is DeepSeek (decided 2026-12-08). Open: through NIM (`deepseek-ai/deepseek-v4.1-flash`, existing A3 key) or DeepSeek's own API (new key).
+- Liaison model: DeepSeek V4.1 Flash on Google Cloud ([decisions/model-on-vertex.md](decisions/model-on-vertex.md)). Open: real price and credit coverage (read the billing report), and the token-refreshing proxy Hermes needs.
 - Which GCP project hosts the capstone and how much education credit remains (S3 ran in `csci599-a3-f0kqlf`).
-- Piazza: local versus Google Cloud for the final project.
-- Assignment 4 due date is not in the syllabus or Lecture 27.
+- Deployment target is Google Cloud for everything that can run there (decided 2026-12-08). Anything left outside needs a stated reason and an alternative.
 
 ## Things that will bite you
 
