@@ -1,0 +1,48 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  node:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Hub tests
+        run: npm test
+        working-directory: hub
+      - name: CLI tests
+        run: npm test
+
+  liaison:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install
+        run: uv venv --python 3.13 .venv && uv pip install -p .venv -e ".[dev]"
+        working-directory: liaison
+      - name: Liaison tests
+        run: .venv/bin/pytest -q
+        working-directory: liaison
+
+  scenario:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: astral-sh/setup-uv@v5
+      - name: Install the Liaison
+        run: uv venv --python 3.13 .venv && uv pip install -p .venv -e ".[dev]"
+        working-directory: liaison
+      - name: Minimal scenario on the mock model
+        run: |
+          tools/demo/up-local.sh &
+          sleep 8
+          liaison/.venv/bin/python tools/demo/minimal_scenario.py

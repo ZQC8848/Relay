@@ -5,8 +5,11 @@
 // /admin routes take the single admin token (the hub owner).
 //
 //   GET  /health
+//   GET  /clock                      the hub's current time; `virtual` when it has been moved
 //   POST /join                       { invite, name }  -> member token (or adds a workspace to the caller)
 //   GET  /me
+//   POST /me/profile                 { tz, hours }  IANA zone and 'HH:MM-HH:MM' working hours
+//   GET  /ws/:id/members             members with local time and scheduled presence
 //   GET  /ws/:id/inbox[?mark=1]      unread posts; `fresh` = created since the last marked check
 //   GET  /ws/:id/posts[?limit=]      recent posts with read receipts
 //   POST /ws/:id/posts               { type, title, body, links, to: [member names] }
@@ -16,14 +19,19 @@
 //   POST /admin/workspaces           { name }
 //   POST /admin/invites              { workspace, uses, days }
 //   POST /admin/revoke               { member }
+//   POST /admin/clock                { set: iso } | { advanceMinutes: n } | { reset: true }   (DEMO_CLOCK=1 only)
 
 import crypto from 'node:crypto';
+import { createClock, localTime, parseHours, validTimeZone, withinHours } from './clock.js';
 
 const POST_TYPES = ['note', 'decision', 'task', 'notice'];
 const MAX_BODY = 256 * 1024;
+const DEFAULT_TZ = 'UTC';
+const DEFAULT_HOURS = '09:00-18:00';
 
-export function createApp(store, { adminToken }) {
+export function createApp(store, { adminToken, clock = createClock() }) {
   if (!adminToken || adminToken.length < 32) throw new Error('adminToken missing or shorter than 32 chars');
+  const now = () => clock.iso();
 
   return async function handler(req, res) {
     try {
@@ -32,6 +40,7 @@ export function createApp(store, { adminToken }) {
       const key = `${req.method} /${seg.join('/')}`;
 
       if (key === 'GET /health') return send(res, 200, { ok: true });
+      if (key === 'GET /clock') return send(res, 200, { now: now(), virtual: clock.offsetMs !== 0 });
 
       if (seg[0] === 'admin') {
         if (!safeEqual(bearer(req), adminToken)) throw new HttpError(401, 'admin token required');
@@ -42,6 +51,7 @@ export function createApp(store, { adminToken }) {
       const me = await authenticate(req);
       if (!me) throw new HttpError(401, 'invalid or revoked token');
       if (key === 'GET /me') return send(res, 200, await whoami(me));
+      if (key === 'POST /me/profile') return send(res, 200, await setProfile(me, await readJson(req)));
 
       if (seg[0] === 'ws' && seg[1]) {
         const ws = await store.get(`workspaces/${seg[1]}`);
@@ -64,6 +74,19 @@ export function createApp(store, { adminToken }) {
       return { workspaces: rows.map((w) => ({ id: w.id, name: w.name, members: w.members })) };
     }
     const body = await readJson(req);
+    if (key === 'POST /admin/clock') {
+      // Outside demo mode the route does not exist at all.
+      if (!clock.controllable) throw new HttpError(404, 'not found');
+      try {
+        if (body.reset === true) clock.reset();
+        else if (typeof body.set === 'string') clock.set(body.set);
+        else if (body.advanceMinutes !== undefined) clock.advance(Number(body.advanceMinutes) * 60_000);
+        else throw new Error('pass set, advanceMinutes or reset');
+      } catch (e) {
+        throw new HttpError(400, e.message);
+      }
+      return { now: now(), virtual: clock.offsetMs !== 0 };
+    }
     if (key === 'POST /admin/workspaces') {
       const name = str(body.name, 'name', 80);
       const id = newId('ws');
@@ -77,7 +100,7 @@ export function createApp(store, { adminToken }) {
       const uses = clamp(body.uses ?? 1, 1, 50);
       const days = clamp(body.days ?? 7, 1, 30);
       const code = `inv.${crypto.randomBytes(18).toString('base64url')}`;
-      const expiresAt = new Date(Date.now() + days * 86_400_000).toISOString();
+      const expiresAt = new Date(clock.now() + days * 86_400_000).toISOString();
       await store.set(`invites/${sha(code)}`, { workspace: wsId, usesLeft: uses, expiresAt });
       return { invite: code, workspace: { id: wsId, name: ws.name }, uses, expiresAt };
     }
@@ -113,7 +136,8 @@ export function createApp(store, { adminToken }) {
       const secret = crypto.randomBytes(32).toString('base64url');
       token = `qca.${id}.${secret}`;
       me = { id, name };
-      await store.set(`members/${id}`, { name, tokenHash: sha(secret), createdAt: now(), revoked: false, workspaces: {} });
+      const profile = checkProfile({ tz: body.tz ?? DEFAULT_TZ, hours: body.hours ?? DEFAULT_HOURS });
+      await store.set(`members/${id}`, { name, ...profile, tokenHash: sha(secret), createdAt: now(), revoked: false, workspaces: {} });
     }
     await store.patch(`members/${me.id}`, { [`workspaces.${inv.workspace}`]: true });
     await store.patch(`workspaces/${inv.workspace}`, { [`members.${me.id}`]: me.name });
@@ -130,10 +154,31 @@ export function createApp(store, { adminToken }) {
     return { member: { id: me.id, name: me.name }, workspaces };
   }
 
+  async function setProfile(me, body) {
+    const profile = checkProfile({ tz: body.tz ?? me.tz ?? DEFAULT_TZ, hours: body.hours ?? me.hours ?? DEFAULT_HOURS });
+    await store.patch(`members/${me.id}`, profile);
+    return { member: { id: me.id, name: me.name }, ...profile };
+  }
+
+  // Presence here is scheduled presence: inside the member's working hours in their own
+  // zone, read from the hub clock. It says when someone is expected, not that they are typing.
+  async function presence(ws) {
+    const t = clock.now();
+    const rows = [];
+    for (const [id, name] of Object.entries(ws.members)) {
+      const m = (await store.get(`members/${id}`)) ?? {};
+      const tz = m.tz ?? DEFAULT_TZ;
+      const hours = m.hours ?? DEFAULT_HOURS;
+      rows.push({ id, name, tz, hours, localTime: localTime(t, tz).hhmm, online: !m.revoked && withinHours(t, tz, hours) });
+    }
+    return { now: now(), members: rows.sort((a, b) => a.name.localeCompare(b.name)) };
+  }
+
   async function workspace({ method, rest, url, req, me, ws, wsId }) {
     const posts = `workspaces/${wsId}/posts`;
     const route = `${method} ${rest.join('/')}`;
 
+    if (route === 'GET members') return presence(ws);
     if (route === 'GET inbox') {
       const cursorPath = `workspaces/${wsId}/cursors/${me.id}`;
       const cursor = (await store.get(cursorPath)) ?? { notifiedAt: '' };
@@ -157,7 +202,7 @@ export function createApp(store, { adminToken }) {
         if (!hit) throw new HttpError(400, `no member named "${n}" in this workspace (members: ${names.map(([, x]) => x).join(', ')})`);
         return hit[0];
       });
-      const id = `p_${Date.now().toString(36)}${crypto.randomBytes(3).toString('hex')}`;
+      const id = `p_${clock.now().toString(36)}${crypto.randomBytes(3).toString('hex')}`;
       const post = {
         author: me.id,
         authorName: me.name,
@@ -209,7 +254,6 @@ class HttpError extends Error {
     this.status = status;
   }
 }
-const now = () => new Date().toISOString();
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const newId = (prefix) => `${prefix}_${crypto.randomBytes(5).toString('hex')}`;
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, Math.floor(Number(n)) || lo));
@@ -221,6 +265,11 @@ function safeEqual(a, b) {
   const x = Buffer.from(String(a));
   const y = Buffer.from(String(b));
   return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+function checkProfile({ tz, hours }) {
+  if (!validTimeZone(tz)) throw new HttpError(400, `tz must be an IANA time zone such as America/Los_Angeles`);
+  if (!parseHours(hours)) throw new HttpError(400, `hours must look like 09:00-18:00`);
+  return { tz, hours };
 }
 function str(v, field, max) {
   if (typeof v !== 'string' || !v.trim()) throw new HttpError(400, `${field} is required`);

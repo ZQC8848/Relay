@@ -1,0 +1,107 @@
+"""The smallest end-to-end run of the local stack (P1 acceptance).
+
+Needs `docker compose up --build -d` (or tools/demo/up-local.sh) and the Liaison virtualenv:
+
+    liaison/.venv/bin/python tools/demo/minimal_scenario.py
+
+It moves the hub clock, so it resets the clock when it finishes.
+"""
+import asyncio
+import json
+import os
+import sys
+import uuid
+from pathlib import Path
+
+import httpx
+from a2a.client import A2ACardResolver, ClientConfig, create_client
+from a2a.types import Message, Part, Role, SendMessageRequest, TaskState
+
+HUB = os.environ.get("HUB", "http://127.0.0.1:8780")
+ADMIN = os.environ.get("ADMIN_TOKEN", "relay-local-admin-token-not-a-secret-0000")
+LIAISONS = {"Alice": "http://127.0.0.1:9201", "Bo": "http://127.0.0.1:9202", "Kai": "http://127.0.0.1:9203"}
+SEED = json.loads((Path(__file__).parent / "seed.json").read_text())
+TOKEN = {m["name"]: m["token"] for m in SEED["members"]}
+WS = SEED["workspaces"][0]["id"]
+QUESTIONS = {
+    "Alice": ("What did Alice change in the viewer?", "WebGPU"),
+    "Bo": ("What did Bo decide about caching splat tiles?", "Redis with a 15 minute TTL"),
+    "Kai": ("What did Kai change about the densification threshold?", "0.0002"),
+}
+results: list[bool] = []
+
+
+def check(name: str, ok: bool, detail: str = "") -> None:
+    results.append(ok)
+    print(("PASS " if ok else "FAIL ") + name + (f"  [{detail}]" if detail else ""), flush=True)
+
+
+async def hub(http, method, path, who=None, body=None, admin=False):
+    token = ADMIN if admin else TOKEN[who] if who else None
+    r = await http.request(method, HUB + path, json=body, headers={"x-qca2a-token": token} if token else {})
+    return r.status_code, r.json()
+
+
+async def presence(http):
+    _, body = await hub(http, "GET", f"/ws/{WS}/members", "Alice")
+    return {m["name"]: m["online"] for m in body["members"]}, {m["name"]: m["localTime"] for m in body["members"]}
+
+
+async def ask(http, url, question):
+    card = await A2ACardResolver(http, url).get_agent_card()
+    client = await create_client(card, client_config=ClientConfig(streaming=False, httpx_client=http))
+    request = SendMessageRequest(
+        message=Message(message_id=str(uuid.uuid4()), role=Role.ROLE_USER, parts=[Part(text=question)])
+    )
+    task = None
+    async for event in client.send_message(request):
+        if event.WhichOneof("payload") == "task":
+            task = event.task
+    return card, task
+
+
+async def main() -> None:
+    async with httpx.AsyncClient(timeout=20) as http:
+        try:
+            # Tuesday 18:00 UTC: 10:00 in Los Angeles, 02:00 in Shanghai, 19:00 in Berlin.
+            status, _ = await hub(http, "POST", "/admin/clock", body={"set": "2026-12-08T18:00:00Z"}, admin=True)
+            check("the hub clock can be set in demo mode", status == 200, str(status))
+            online, local = await presence(http)
+            check("at 18:00 UTC only Alice is in working hours",
+                  online == {"Alice": True, "Bo": False, "Kai": False}, json.dumps(local))
+
+            status, post = await hub(http, "POST", f"/ws/{WS}/posts", "Alice",
+                                     {"type": "decision", "title": "Viewer moves to WebGPU", "to": ["Bo"]})
+            check("Alice's post is stamped with the virtual time",
+                  status == 200 and post["createdAt"].startswith("2026-12-08T18:00"), post.get("createdAt", ""))
+
+            await hub(http, "POST", "/admin/clock", body={"advanceMinutes": 480}, admin=True)
+            online, local = await presence(http)
+            check("eight hours later only Bo is in working hours",
+                  online == {"Alice": False, "Bo": True, "Kai": False}, json.dumps(local))
+
+            _, inbox = await hub(http, "GET", f"/ws/{WS}/inbox", "Bo")
+            titles = [p["title"] for p in inbox["unread"] if p["forMe"]]
+            check("Bo starts his day with Alice's post addressed to him", titles == ["Viewer moves to WebGPU"], str(titles))
+            _, mine = await hub(http, "GET", f"/ws/{WS}/inbox", "Alice")
+            check("identities do not cross: the post is not in Alice's own inbox", mine["unread"] == [])
+
+            for owner, url in LIAISONS.items():
+                question, expected = QUESTIONS[owner]
+                card, task = await ask(http, url, question)
+                text = task.artifacts[0].parts[0].text if task and task.artifacts else ""
+                check(f"{owner}'s Liaison answers over A2A from {owner}'s notes, dated by the hub clock",
+                      card.name == f"{owner}'s Liaison" and task.status.state == TaskState.TASK_STATE_COMPLETED
+                      and expected in text and "as of 2026-12-09T02:0" in text and "sources:" in text, text[:110])
+
+            _, task = await ask(http, LIAISONS["Bo"], "What did Kai change about the densification threshold?")
+            text = task.artifacts[0].parts[0].text
+            check("Bo's Liaison knows nothing of Kai's notes", "0.0002" not in text and "no record" in text, text[:80])
+        finally:
+            await hub(http, "POST", "/admin/clock", body={"reset": True}, admin=True)
+
+    print(f"\n{sum(results)}/{len(results)} passed")
+    sys.exit(0 if results and all(results) else 1)
+
+
+asyncio.run(main())
