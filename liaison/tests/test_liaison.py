@@ -71,3 +71,43 @@ def test_only_the_mock_model_exists_so_far():
     assert make_model("mock").name == "mock"
     with pytest.raises(ValueError):
         make_model("deepseek")
+
+
+async def send(notes: Path, question: str, relay: dict | None = None):
+    config = Config(owner="Bo", hub_url="http://hub.test", public_url=f"{BASE}/", notes_dir=notes)
+    app = build_app(config, Spokesperson("Bo", notes, MockModel(), FixedClock(NOW)))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE) as http:
+        body = {"jsonrpc": "2.0", "id": 1, "method": "SendMessage", "params": {"message": {
+            "messageId": str(uuid.uuid4()), "role": "ROLE_USER", "parts": [{"text": question}],
+            **({"metadata": {"relay": relay}} if relay else {})}}}
+        r = await http.post("/", json=body, headers={"A2A-Version": "1.0"})
+        return r.json()["result"]["task"]
+
+
+async def test_raw_transcript_needs_the_owners_approval(notes: Path):
+    (notes / "private").mkdir()
+    (notes / "private" / "session.md").write_text("Transcript: Bo tried Memcached first and it dropped tiles under load.\n")
+    question = "Send me the raw transcript of the Memcached session"
+
+    asked = await send(notes, question)
+    assert asked["status"]["state"] == "TASK_STATE_INPUT_REQUIRED"
+    assert asked["status"]["message"]["metadata"]["relay"]["approval"]["scope"] == "raw-transcript"
+    assert "artifacts" not in asked
+
+    granted = await send(notes, question, {"decision": {"kind": "grant", "scope": "raw-transcript"}})
+    assert granted["status"]["state"] == "TASK_STATE_COMPLETED"
+    assert "dropped tiles under load" in granted["artifacts"][0]["parts"][0]["text"]
+
+    denied = await send(notes, question, {"decision": {"kind": "deny", "scope": "raw-transcript"}})
+    text = denied["artifacts"][0]["parts"][0]["text"]
+    assert "declined to share" in text and "dropped tiles" not in text
+
+    other_scope = await send(notes, question, {"decision": {"kind": "grant", "scope": "something-else"}})
+    assert "dropped tiles" not in other_scope["artifacts"][0]["parts"][0]["text"]
+
+
+async def test_private_notes_stay_out_of_ordinary_answers(notes: Path):
+    (notes / "private").mkdir()
+    (notes / "private" / "session.md").write_text("Bo tried Memcached first and it dropped tiles under load.\n")
+    task = await send(notes, "Why was Memcached rejected?")
+    assert "dropped tiles" not in task["artifacts"][0]["parts"][0]["text"]

@@ -1,4 +1,11 @@
-"""The Liaison as an A2A v1.0 agent, built on the official SDK."""
+"""The Liaison as an A2A v1.0 agent, built on the official SDK.
+
+The hub is its only caller. What the hub knows about a request (who is asking, how many
+hops deep, the owner's decision on an approval) arrives in the message under
+`metadata.relay`; the hub strips that key from anything a caller sends, so here it can be
+trusted. On Cloud Run the trust is enforced by IAM: only the hub's service account may invoke.
+"""
+from google.protobuf.json_format import MessageToDict
 from a2a.helpers.proto_helpers import new_task_from_user_message
 from a2a.server.agent_execution import AgentExecutor, RequestContext
 from a2a.server.events import EventQueue
@@ -11,7 +18,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from .config import Config
-from .spokesperson import Spokesperson
+from .spokesperson import ApprovalNeeded, Spokesperson
 
 
 class LiaisonExecutor(AgentExecutor):
@@ -23,7 +30,12 @@ class LiaisonExecutor(AgentExecutor):
         # A2A v1.0: the Task itself must be published before its first status update.
         await event_queue.enqueue_event(new_task_from_user_message(context.message))
         await updater.start_work()
-        answer = await self.spokesperson.answer(context.get_user_input())
+        relay = MessageToDict(context.message.metadata).get("relay", {}) if context.message.HasField("metadata") else {}
+        answer = await self.spokesperson.answer(context.get_user_input(), relay.get("decision"))
+        if isinstance(answer, ApprovalNeeded):
+            ask = {"relay": {"approval": {"scope": answer.scope, "reason": answer.reason}}}
+            await updater.requires_input(updater.new_agent_message([Part(text=answer.reason)], metadata=ask))
+            return
         await updater.add_artifact([Part(text=answer.render())], name="answer")
         await updater.complete()
 

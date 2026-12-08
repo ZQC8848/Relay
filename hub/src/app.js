@@ -20,18 +20,46 @@
 //   POST /admin/invites              { workspace, uses, days }
 //   POST /admin/revoke               { member }
 //   POST /admin/clock                { set: iso } | { advanceMinutes: n } | { reset: true }   (DEMO_CLOCK=1 only)
+//
+// A2A gateway (see a2a/gateway.js). A Liaison authenticates with its own credential,
+// `qcl.<memberId>.<secret>`, which is good for the gateway and the Liaison routes only.
+//
+//   GET  /a2a/:ws/:member/.well-known/agent-card.json
+//   POST /a2a/:ws/:member            JSON-RPC: SendMessage, SendStreamingMessage, GetTask, CancelTask
+//   GET  /ws/:id/liaisons            who has a Liaison, and where its card is
+//   PUT  /ws/:id/liaison/card        { description, skills }  what the caller's own Liaison says about itself
+//   POST /me/acl                     { mode: workspace|allowlist|closed, allow: [member names] }   (person only)
+//   GET  /ws/:id/approvals           requests waiting for the caller's decision          (person only)
+//   POST /ws/:id/approvals/:taskId   { decision: approve|deny }                          (person only)
+//   POST /admin/liaisons             { workspace, member, url, rotate }  -> Liaison token, shown once
+//   POST /admin/sweep                expire approvals, retry unreachable Liaisons
+//   GET  /admin/audit?workspace=&after=&limit=
 
 import crypto from 'node:crypto';
 import { createClock, localTime, parseHours, validTimeZone, withinHours } from './clock.js';
+import { createAudit } from './audit.js';
+import { createTasks } from './tasks.js';
+import { createGateway } from './a2a/gateway.js';
+import { createLiaisonClient } from './a2a/liaison_client.js';
+import { AGENT_CARD_PATH, checkCardFields, gatewayPath } from './a2a/cards.js';
+import { Err, RpcError, rpcError } from './a2a/protocol.js';
 
 const POST_TYPES = ['note', 'decision', 'task', 'notice'];
 const MAX_BODY = 256 * 1024;
 const DEFAULT_TZ = 'UTC';
 const DEFAULT_HOURS = '09:00-18:00';
 
-export function createApp(store, { adminToken, clock = createClock() }) {
+// Options beyond the admin token: `publicUrl` (the hub's own address, used in Agent Cards),
+// `pipelineOff` (stage names to skip), `limits`, `rateLimit`, `approvalTtlHours`,
+// `sendToLiaison` (replaces the HTTP client in tests) and `auditLog` (where audit lines go).
+export function createApp(store, { adminToken, clock = createClock(), publicUrl, pipelineOff = [], limits, rateLimit, approvalTtlHours, sendToLiaison = createLiaisonClient(), auditLog }) {
   if (!adminToken || adminToken.length < 32) throw new Error('adminToken missing or shorter than 32 chars');
   const now = () => clock.iso();
+  const audit = createAudit(store, clock, auditLog ? { log: auditLog } : {});
+  const tasks = createTasks(store, clock);
+  const config = { pipelineOff, limits, rateLimit, ...(approvalTtlHours ? { approvalTtlHours } : {}) };
+  const gateway = createGateway({ store, clock, audit, tasks, config, sendToLiaison });
+  const baseUrl = (req) => publicUrl || `${req.headers['x-forwarded-proto'] || 'http'}://${req.headers.host}`;
 
   return async function handler(req, res) {
     try {
@@ -44,21 +72,46 @@ export function createApp(store, { adminToken, clock = createClock() }) {
 
       if (seg[0] === 'admin') {
         if (!safeEqual(bearer(req), adminToken)) throw new HttpError(401, 'admin token required');
-        return send(res, 200, await admin(key, req));
+        return send(res, 200, await admin(key, req, url));
       }
       if (key === 'POST /join') return send(res, 200, await join(req));
 
       const me = await authenticate(req);
       if (!me) throw new HttpError(401, 'invalid or revoked token');
+      if (seg[0] === 'a2a' && seg[1] && seg[2]) {
+        const ws = await store.get(`workspaces/${seg[1]}`);
+        if (!ws || !ws.members?.[me.id]) throw new HttpError(403, 'not a member of this workspace');
+        const tail = `/${seg.slice(3).join('/')}`;
+        if (req.method === 'GET' && tail === AGENT_CARD_PATH) {
+          const card = await gateway.card({ ws, wsId: seg[1], memberId: seg[2], publicUrl: baseUrl(req) });
+          if (!card) throw new HttpError(404, 'no Liaison registered for this member');
+          return send(res, 200, card);
+        }
+        if (req.method === 'POST' && seg.length === 3) {
+          let body;
+          try {
+            body = await readJson(req);
+          } catch (e) {
+            if (e instanceof HttpError && e.status === 400) return send(res, 200, rpcError(null, new RpcError(Err.PARSE)));
+            throw e;
+          }
+          return gateway.rpc(res, body, { me, ws, wsId: seg[1], targetId: seg[2] });
+        }
+        throw new HttpError(404, 'not found');
+      }
       if (key === 'GET /me') return send(res, 200, await whoami(me));
+      // Everything below except the Liaison routes belongs to the member in person.
+      const liaisonOk = seg[0] === 'ws' && ((req.method === 'GET' && ['members', 'liaisons'].includes(seg[2])) || seg[2] === 'liaison' || seg[2] === 'approvals');
+      if (me.kind !== 'person' && !liaisonOk) throw new HttpError(403, 'a Liaison credential cannot use this route');
       if (key === 'POST /me/profile') return send(res, 200, await setProfile(me, await readJson(req)));
+      if (key === 'POST /me/acl') return send(res, 200, await setAcl(me, await readJson(req)));
 
       if (seg[0] === 'ws' && seg[1]) {
         const ws = await store.get(`workspaces/${seg[1]}`);
         // Same answer for "no such workspace" and "not a member", so ids cannot be probed.
         if (!ws || !ws.members?.[me.id]) throw new HttpError(403, 'not a member of this workspace');
         const out = await workspace({ method: req.method, rest: seg.slice(2), url, req, me, ws, wsId: seg[1] });
-        if (out) return send(res, 200, out);
+        if (out) return send(res, out.status ?? 200, out.status ? out.body : out);
       }
       throw new HttpError(404, 'not found');
     } catch (e) {
@@ -68,12 +121,39 @@ export function createApp(store, { adminToken, clock = createClock() }) {
     }
   };
 
-  async function admin(key, req) {
+  async function admin(key, req, url) {
     if (key === 'GET /admin/workspaces') {
       const rows = await store.list('workspaces', { limit: 200 });
       return { workspaces: rows.map((w) => ({ id: w.id, name: w.name, members: w.members })) };
     }
+    if (key === 'GET /admin/audit') {
+      const wsId = str(url.searchParams.get('workspace'), 'workspace', 40);
+      if (!(await store.get(`workspaces/${wsId}`))) throw new HttpError(404, 'no such workspace');
+      const events = await audit.read(wsId, { after: url.searchParams.get('after') || '', limit: clamp(url.searchParams.get('limit') ?? 200, 1, 1000) });
+      return { events };
+    }
     const body = await readJson(req);
+    if (key === 'POST /admin/sweep') return gateway.sweep();
+    if (key === 'POST /admin/liaisons') {
+      // Where a Liaison runs is the admin's to say, never the Liaison's: a Liaison that could
+      // set its own URL could point a colleague's questions at any server.
+      const wsId = str(body.workspace, 'workspace', 40);
+      const memberId = str(body.member, 'member', 40);
+      const ws = await store.get(`workspaces/${wsId}`);
+      if (!ws?.members?.[memberId]) throw new HttpError(404, 'no such member in that workspace');
+      const liaisonUrl = checkUrl(body.url);
+      const path = `workspaces/${wsId}/liaisons/${memberId}`;
+      const old = await store.get(path);
+      await store.set(path, { ...(old ?? {}), url: liaisonUrl, registeredAt: now() });
+      const member = await store.get(`members/${memberId}`);
+      let token;
+      if (!member.liaisonTokenHash || body.rotate === true) {
+        const secret = crypto.randomBytes(32).toString('base64url');
+        token = `qcl.${memberId}.${secret}`;
+        await store.patch(`members/${memberId}`, { liaisonTokenHash: sha(secret) });
+      }
+      return { workspace: wsId, member: memberId, url: liaisonUrl, token };
+    }
     if (key === 'POST /admin/clock') {
       // Outside demo mode the route does not exist at all.
       if (!clock.controllable) throw new HttpError(404, 'not found');
@@ -125,6 +205,7 @@ export function createApp(store, { adminToken, clock = createClock() }) {
     if (!ws) throw new HttpError(403, 'invite is invalid, used up or expired');
 
     let me = await authenticate(req);
+    if (me && me.kind !== 'person') throw new HttpError(403, 'a Liaison credential cannot join a workspace');
     const name = me ? me.name : str(body.name, 'name', 40);
     if (!me || !ws.members[me.id]) {
       const taken = Object.values(ws.members).some((n) => n.toLowerCase() === name.toLowerCase());
@@ -160,6 +241,26 @@ export function createApp(store, { adminToken, clock = createClock() }) {
     return { member: { id: me.id, name: me.name }, ...profile };
   }
 
+  async function setAcl(me, body) {
+    if (!['workspace', 'allowlist', 'closed'].includes(body.mode)) throw new HttpError(400, 'mode must be workspace, allowlist or closed');
+    const allow = [];
+    if (body.mode === 'allowlist') {
+      const known = new Map();
+      for (const wsId of Object.keys(me.workspaces || {})) {
+        const ws = await store.get(`workspaces/${wsId}`);
+        for (const [id, name] of Object.entries(ws?.members ?? {})) known.set(name.toLowerCase(), id);
+      }
+      for (const n of Array.isArray(body.allow) ? body.allow.slice(0, 50) : []) {
+        const id = known.get(String(n).toLowerCase());
+        if (!id) throw new HttpError(400, `no member named "${n}" in your workspaces`);
+        allow.push(id);
+      }
+    }
+    const acl = { mode: body.mode, allow };
+    await store.patch(`members/${me.id}`, { acl });
+    return { member: { id: me.id, name: me.name }, acl };
+  }
+
   // Presence here is scheduled presence: inside the member's working hours in their own
   // zone, read from the hub clock. It says when someone is expected, not that they are typing.
   async function presence(ws) {
@@ -179,6 +280,34 @@ export function createApp(store, { adminToken, clock = createClock() }) {
     const route = `${method} ${rest.join('/')}`;
 
     if (route === 'GET members') return presence(ws);
+    if (route === 'GET liaisons') {
+      const rows = [];
+      for (const [id, name] of Object.entries(ws.members)) {
+        const l = await store.get(`workspaces/${wsId}/liaisons/${id}`);
+        if (l?.url) rows.push({ member: id, name, description: l.description ?? null, url: `${baseUrl(req)}${gatewayPath(wsId, id)}`, card: `${baseUrl(req)}${gatewayPath(wsId, id)}${AGENT_CARD_PATH}` });
+      }
+      return { liaisons: rows.sort((a, b) => a.name.localeCompare(b.name)) };
+    }
+    if (route === 'PUT liaison/card') {
+      const path = `workspaces/${wsId}/liaisons/${me.id}`;
+      if (!(await store.get(path))) throw new HttpError(404, 'no Liaison registered for you in this workspace');
+      let fields;
+      try {
+        fields = checkCardFields(await readJson(req));
+      } catch (e) {
+        if (e instanceof HttpError) throw e;
+        throw new HttpError(400, e.message);
+      }
+      await store.patch(path, fields);
+      return { updated: Object.keys(fields) };
+    }
+    if (route === 'GET approvals') {
+      if (me.kind !== 'person') throw new HttpError(403, 'approvals belong to the member in person, not to a Liaison');
+      return { approvals: await gateway.approvals.list(me, wsId) };
+    }
+    if (method === 'POST' && rest[0] === 'approvals' && rest[1] && rest.length === 2) {
+      return gateway.approvals.decide(me, wsId, rest[1], (await readJson(req)).decision);
+    }
     if (route === 'GET inbox') {
       const cursorPath = `workspaces/${wsId}/cursors/${me.id}`;
       const cursor = (await store.get(cursorPath)) ?? { notifiedAt: '' };
@@ -233,11 +362,12 @@ export function createApp(store, { adminToken, clock = createClock() }) {
   }
 
   async function authenticate(req) {
-    const m = /^qca\.(m_[a-z0-9]+)\.([\w-]{20,})$/.exec(bearer(req));
+    const m = /^(qca|qcl)\.(m_[a-z0-9]+)\.([\w-]{20,})$/.exec(bearer(req));
     if (!m) return null;
-    const member = await store.get(`members/${m[1]}`);
-    if (!member || member.revoked || !safeEqual(sha(m[2]), member.tokenHash)) return null;
-    return { id: m[1], ...member };
+    const member = await store.get(`members/${m[2]}`);
+    const hash = m[1] === 'qca' ? member?.tokenHash : member?.liaisonTokenHash;
+    if (!member || member.revoked || !hash || !safeEqual(sha(m[3]), hash)) return null;
+    return { id: m[2], ...member, kind: m[1] === 'qca' ? 'person' : 'liaison' };
   }
 }
 
@@ -270,6 +400,16 @@ function checkProfile({ tz, hours }) {
   if (!validTimeZone(tz)) throw new HttpError(400, `tz must be an IANA time zone such as America/Los_Angeles`);
   if (!parseHours(hours)) throw new HttpError(400, `hours must look like 09:00-18:00`);
   return { tz, hours };
+}
+function checkUrl(v) {
+  let u;
+  try {
+    u = new URL(str(v, 'url', 500));
+  } catch {
+    throw new HttpError(400, 'url must be an http(s) URL');
+  }
+  if (!['http:', 'https:'].includes(u.protocol)) throw new HttpError(400, 'url must be an http(s) URL');
+  return u.href;
 }
 function str(v, field, max) {
   if (typeof v !== 'string' || !v.trim()) throw new HttpError(400, `${field} is required`);

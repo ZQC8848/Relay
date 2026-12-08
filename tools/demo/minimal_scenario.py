@@ -1,4 +1,5 @@
-"""The smallest end-to-end run of the local stack (P1 acceptance).
+"""The smallest end-to-end run of the local stack: clock, presence, posts, and questions
+asked through the hub's A2A gateway.
 
 Needs `docker compose up --build -d` (or tools/demo/up-local.sh) and the Liaison virtualenv:
 
@@ -19,10 +20,11 @@ from a2a.types import Message, Part, Role, SendMessageRequest, TaskState
 
 HUB = os.environ.get("HUB", "http://127.0.0.1:8780")
 ADMIN = os.environ.get("ADMIN_TOKEN", "relay-local-admin-token-not-a-secret-0000")
-LIAISONS = {"Alice": "http://127.0.0.1:9201", "Bo": "http://127.0.0.1:9202", "Kai": "http://127.0.0.1:9203"}
 SEED = json.loads((Path(__file__).parent / "seed.json").read_text())
 TOKEN = {m["name"]: m["token"] for m in SEED["members"]}
 WS = SEED["workspaces"][0]["id"]
+# Every question goes to the hub's gateway path for the member; nobody calls a Liaison directly.
+LIAISONS = {m["name"]: f"{HUB}/a2a/{WS}/{m['id']}" for m in SEED["members"]}
 QUESTIONS = {
     "Alice": ("What did Alice change in the viewer?", "WebGPU"),
     "Bo": ("What did Bo decide about caching splat tiles?", "Redis with a 15 minute TTL"),
@@ -47,7 +49,8 @@ async def presence(http):
     return {m["name"]: m["online"] for m in body["members"]}, {m["name"]: m["localTime"] for m in body["members"]}
 
 
-async def ask(http, url, question):
+async def ask(_http, url, question, who="Alice"):
+    http = httpx.AsyncClient(timeout=20, headers={"x-qca2a-token": TOKEN[who]})
     card = await A2ACardResolver(http, url).get_agent_card()
     client = await create_client(card, client_config=ClientConfig(streaming=False, httpx_client=http))
     request = SendMessageRequest(
@@ -90,13 +93,17 @@ async def main() -> None:
                 question, expected = QUESTIONS[owner]
                 card, task = await ask(http, url, question)
                 text = task.artifacts[0].parts[0].text if task and task.artifacts else ""
-                check(f"{owner}'s Liaison answers over A2A from {owner}'s notes, dated by the hub clock",
-                      card.name == f"{owner}'s Liaison" and task.status.state == TaskState.TASK_STATE_COMPLETED
+                check(f"through the hub, {owner}'s Liaison answers from {owner}'s notes, dated by the hub clock",
+                      card.supported_interfaces[0].url == url and card.name == f"{owner}'s Liaison" and task.status.state == TaskState.TASK_STATE_COMPLETED
                       and expected in text and "as of 2026-12-09T02:0" in text and "sources:" in text, text[:110])
 
             _, task = await ask(http, LIAISONS["Bo"], "What did Kai change about the densification threshold?")
             text = task.artifacts[0].parts[0].text
             check("Bo's Liaison knows nothing of Kai's notes", "0.0002" not in text and "no record" in text, text[:80])
+
+            _, audit = await hub(http, "GET", f"/admin/audit?workspace={WS}", admin=True)
+            routed = [e for e in audit["events"] if e.get("event") == "dispatched"]
+            check("every question went through the hub and is in its audit log", len(routed) == 4, str(len(routed)))
         finally:
             await hub(http, "POST", "/admin/clock", body={"reset": True}, admin=True)
 
