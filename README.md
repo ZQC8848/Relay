@@ -39,8 +39,8 @@ Spokesperson stage (P3). What runs today:
   owner's private channel, urgent requests at once and the rest in a digest.
 
 Not built yet: planning (the Researcher), long-term memory and scheduled jobs, the full
-evaluation harness, cloud deployment. Discord approvals are built and tested with signed,
-constructed clicks; they have not yet met a real Discord bot. The full design is in [docs/design.html](docs/design.html) (open it in a
+evaluation harness, cloud deployment. Discord approvals have been run with a real bot against the hub on Cloud Run;
+a click from the wrong channel is tested with signed, constructed clicks only. The full design is in [docs/design.html](docs/design.html) (open it in a
 browser).
 
 ## Run it locally
@@ -84,7 +84,9 @@ Optional. Without it, approvals are decided with `qca2a approvals` and `qca2a ap
 1. In the Discord developer portal create an application and add a bot. Invite the bot to
    your server with permission to send messages, and make one private channel per member.
 2. Give the hub the bot token and the application's public key (`DISCORD_BOT_TOKEN`,
-   `DISCORD_PUBLIC_KEY`; Secret Manager on Cloud Run).
+   `DISCORD_PUBLIC_KEY`). On Cloud Run: put the token in Secret Manager as
+   `discord-bot-token`, set `QCA2A_DISCORD_PUBLIC_KEY`, and run `deploy/deploy.sh`.
+   `deploy/deploy-liaison.sh <Owner>` deploys a Liaison only the hub can call.
 3. Set the application's Interactions Endpoint URL to `https://<hub>/discord/interactions`.
    Discord checks it with a signed ping, so the hub must be reachable over HTTPS first.
 4. Link each member to a channel (copy ids with Discord's developer mode):

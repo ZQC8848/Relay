@@ -56,10 +56,17 @@ disabled, so a question cannot ping a channel or dress itself up as part of the 
 - "A non-owner's click does nothing" is tested with signed, constructed interactions
   (another channel, another user, an unlinked channel, a forged signature), not with a
   second human account. Say so wherever this is reported.
-- On Cloud Run the run that follows the reply needs CPU after the response is sent
-  (instance-based billing), or it waits for the next sweep. Keep the sweep on a short
-  schedule there.
-- Not yet verified against Discord itself: the bot does not exist yet. The message format
-  and the signature scheme follow Discord's documentation; the first real click is the test.
+- On Cloud Run the run that follows the reply needs CPU after the response is sent, so the
+  hub is deployed with `--no-cpu-throttling` (billed for the instance's lifetime, still
+  scaling to zero). The sweep remains the fallback if the instance stops in between.
+- Verified against Discord on 2026-12-08, with the hub and Bo's Liaison on Cloud Run and
+  Firestore: Discord accepted the endpoint (its signed ping, and its deliberately bad one);
+  an urgent request arrived in the owner's channel at once and a non-urgent one only after
+  `POST /admin/digest`; Approve completed the original task with the transcript; "Always
+  allow" asked twice, created the rule, and the asker's next request was not held; Deny
+  completed the task without the transcript; the asker's channel got a line each time. The
+  audit log shows those decisions as `via: discord`.
+- Still constructed only: a click from the wrong channel or the wrong user. Messages go to
+  the owner's private channel, so producing a real stray click needs a second account in it.
 - The interactions route is the only one that takes no Relay token. It exists only when
   `DISCORD_PUBLIC_KEY` is set.

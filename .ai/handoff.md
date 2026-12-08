@@ -54,16 +54,28 @@ evasive requests held with the model against 1 of 6 by rules alone. Hermes-backe
 (10/10) was last done before P4; the policy step runs before Hermes is called and the
 Hermes unit tests pass, but the live run was not repeated.
 
-Not verified: anything against Discord itself. No bot exists yet; clicks are constructed
-and signed with a key made in the test. Also still not verified: the Hermes image with a
-real model; the Stop hook inside a live Claude Code session; anything on Firestore or
-Cloud Run (the minimal scenario was rerun on processes, not on docker compose); CI on
+Discord and Cloud Run (2026-12-08, after the P4 commit): the hub is redeployed at
+`https://hub-jrcdvlrkna-uw.a.run.app` (project `qc-async-a2a-platform`, Firestore) with
+the Discord application "Relay" (id 1580001526775160965; bot token in Secret Manager as
+`discord-bot-token`), and Bo's Liaison runs as the private service `liaison-bo`
+(`deploy/deploy-liaison.sh Bo`, mock model, sessions on the instance's own disk). Workspace
+`ws_27656173dd` has Alice and Bo, linked to #relay-alice and #relay-bo in the owner's
+Discord server (#relay-kai exists, unlinked). Test identities are in
+`~/.config/qca2a/discord-test/`. Real clicks on Approve, Always allow (two steps) and Deny
+all did what the tests say; details in the Discord decision record. This also verified, for
+the first time, the gateway on Firestore and the hub calling a private Liaison with a
+Google ID token.
+
+Not verified: a real click from the wrong channel or user (constructed and signed with a
+key made in the test). Also still not verified: the Hermes image with a
+real model; the Stop hook inside a live Claude Code session; the full three-Liaison scenario on Cloud Run (one Liaison is deployed, with the mock
+model and no repository, so nothing there is checked against git); CI on
 GitHub for any branch.
 
 ## Next step
 
-The owner creates the Discord application and bot (steps in the README), then one real
-click is the test. After that P5 (Researcher).
+P5 (Researcher). The bot token was pasted into a chat on 2026-12-08: reset it in the
+developer portal and add a new secret version before anything that matters depends on it.
 
 ## In flight / undecided
 
