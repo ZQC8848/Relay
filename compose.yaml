@@ -1,0 +1,40 @@
+# Local stack: the hub with an in-memory store and a movable clock, plus one Liaison per
+# demo member, all on the mock model. Offline, deterministic, free.
+#
+#   docker compose up --build -d
+#   liaison/.venv/bin/python tools/demo/minimal_scenario.py
+#   docker compose down
+x-liaison: &liaison
+  build: ./liaison
+  depends_on: [hub]
+  restart: unless-stopped
+
+services:
+  hub:
+    build: ./hub
+    environment:
+      STORE: memory
+      DEMO_CLOCK: "1"
+      SEED_FILE: /demo/seed.json
+      # Not a secret: this stack holds no real data and listens on localhost only.
+      ADMIN_TOKEN: relay-local-admin-token-not-a-secret-0000
+    volumes: ["./tools/demo/seed.json:/demo/seed.json:ro"]
+    ports: ["127.0.0.1:8780:8080"]
+
+  liaison-alice:
+    <<: *liaison
+    environment: { LIAISON_OWNER: Alice, HUB_URL: "http://hub:8080", LIAISON_PUBLIC_URL: "http://127.0.0.1:9201/", LIAISON_NOTES_DIR: /notes, LIAISON_MODEL: mock }
+    volumes: ["./tools/demo/notes/alice:/notes:ro"]
+    ports: ["127.0.0.1:9201:8080"]
+
+  liaison-bo:
+    <<: *liaison
+    environment: { LIAISON_OWNER: Bo, HUB_URL: "http://hub:8080", LIAISON_PUBLIC_URL: "http://127.0.0.1:9202/", LIAISON_NOTES_DIR: /notes, LIAISON_MODEL: mock }
+    volumes: ["./tools/demo/notes/bo:/notes:ro"]
+    ports: ["127.0.0.1:9202:8080"]
+
+  liaison-kai:
+    <<: *liaison
+    environment: { LIAISON_OWNER: Kai, HUB_URL: "http://hub:8080", LIAISON_PUBLIC_URL: "http://127.0.0.1:9203/", LIAISON_NOTES_DIR: /notes, LIAISON_MODEL: mock }
+    volumes: ["./tools/demo/notes/kai:/notes:ro"]
+    ports: ["127.0.0.1:9203:8080"]

@@ -6,22 +6,27 @@
 
 ## Where things stand
 
-Design is complete ([docs/design.html](../docs/design.html), checked against Syllabus v27
-and Lecture 27). Branch `spike/p0` holds the three P0 spikes under `spikes/`; nothing else
-is built and M1 code has not been copied in.
+P0 (spikes) and P1 (skeleton) are done; P1 is on branch `p1/skeleton`, built on `main`
+after `spike/p0` was merged. See [decisions/hub-relayed-a2a.md](decisions/hub-relayed-a2a.md)
+for what the spikes established.
 
-| Spike | Result |
-|---|---|
-| S1 relay conformance | Passed 11/11 (`spikes/s1-a2a-relay/run.sh`) |
-| S2 Hermes adapter with pause and resume | Passed 5/5 (`spikes/s2-hermes-adapter/run.sh`), with the approval-timeout limit below |
-| S3 Cloud Run Instance invoker restriction | Passed 3/3 with a project-level grant; an Instance-level grant is not honored (`spikes/s3-cloud-run-invoker/run.sh`) |
+P1 delivered: M1 imported as its own commit (`ccbb21f`); a hub clock that demo mode can
+move (`hub/src/clock.js`, `POST /admin/clock` behind `DEMO_CLOCK=1`) with scheduled presence
+per time zone; memory-only seeding; `qca2a enable --home`; a Liaison skeleton
+(`liaison/relay_liaison/`) on the A2A SDK with a mock model; `compose.yaml`,
+`tools/demo/` and CI.
 
-Details and consequences are in [decisions/hub-relayed-a2a.md](decisions/hub-relayed-a2a.md).
+Verified: hub 11 tests, CLI 1, Liaison 4; `tools/demo/minimal_scenario.py` 10/10 on both
+docker compose and `tools/demo/up-local.sh`.
+
+Not verified: live Claude Code sessions in the three worktrees. The hook was exercised by
+feeding it the hook JSON on stdin, which is what Claude Code does, but nobody opened a
+session there. CI has not run on GitHub yet.
 
 ## Next step
 
-P0 is done. Decide how long approvals are held (see below), fold that into the design
-document, then start P1.
+P2 (hub A2A gateway) and P3 (session capture and retrieval) are independent. Before P2's
+task store: settle how long approvals are held (below) and write it into the design.
 
 ## In flight / undecided
 
@@ -33,12 +38,19 @@ document, then start P1.
   holds the task at input-required and starts a new Liaison run with the grant when the
   owner answers. Not yet written into the design document.
 
-- Liaison model is DeepSeek (decided 2026-12-08). Open: through NIM (`deepseek-ai/deepseek-v4.1-flash`, existing A3 key) or DeepSeek's own API (new key).
+- Liaison model: DeepSeek V4.1 Flash on Google Cloud ([decisions/model-on-vertex.md](decisions/model-on-vertex.md)). Open: real price and credit coverage (read the billing report), and the token-refreshing proxy Hermes needs.
 - Which GCP project hosts the capstone and how much education credit remains (S3 ran in `csci599-a3-f0kqlf`).
-- Piazza: local versus Google Cloud for the final project.
-- Assignment 4 due date is not in the syllabus or Lecture 27.
+- Deployment target is Google Cloud for everything that can run there (decided 2026-12-08). Anything left outside needs a stated reason and an alternative.
 
 ## Things that will bite you
+
+- The Liaison is not Hermes yet. `liaison/` is a plain A2A server with word-overlap search;
+  the Hermes backend proven in `spikes/s2-hermes-adapter` still has to be ported in.
+- Do not run `qca2a enable` without `--home` in the main checkout of a repo whose worktrees
+  are pinned: its hooks would also fire in the worktrees under the default identity.
+- Presence is scheduled presence (inside working hours), not a login signal.
+- A `node --test` run hangs forever if a test leaves an HTTP server open after a failed
+  assertion. Close servers with `t.after`; the npm scripts also set a timeout.
 
 - New IAM bindings take up to a minute or two to apply; minting a token for a service
   account created seconds ago fails with PERMISSION_DENIED. Retry instead of debugging.
