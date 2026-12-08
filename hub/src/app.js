@@ -28,6 +28,7 @@
 //   POST /a2a/:ws/:member            JSON-RPC: SendMessage, SendStreamingMessage, GetTask, CancelTask
 //   GET  /ws/:id/liaisons            who has a Liaison, and where its card is
 //   PUT  /ws/:id/liaison/card        { description, skills }  what the caller's own Liaison says about itself
+//   POST /ws/:id/sessions            { session, turns }  the caller's own work history, relayed to their Liaison (person only)
 //   POST /me/acl                     { mode: workspace|allowlist|closed, allow: [member names] }   (person only)
 //   GET  /ws/:id/approvals           requests waiting for the caller's decision          (person only)
 //   POST /ws/:id/approvals/:taskId   { decision: approve|deny }                          (person only)
@@ -40,7 +41,8 @@ import { createClock, localTime, parseHours, validTimeZone, withinHours } from '
 import { createAudit } from './audit.js';
 import { createTasks } from './tasks.js';
 import { createGateway } from './a2a/gateway.js';
-import { createLiaisonClient } from './a2a/liaison_client.js';
+import { createLiaisonClient, createLiaisonPoster } from './a2a/liaison_client.js';
+import { redactText } from './pipeline/redact.js';
 import { AGENT_CARD_PATH, checkCardFields, gatewayPath } from './a2a/cards.js';
 import { Err, RpcError, rpcError } from './a2a/protocol.js';
 
@@ -51,8 +53,9 @@ const DEFAULT_HOURS = '09:00-18:00';
 
 // Options beyond the admin token: `publicUrl` (the hub's own address, used in Agent Cards),
 // `pipelineOff` (stage names to skip), `limits`, `rateLimit`, `approvalTtlHours`,
-// `sendToLiaison` (replaces the HTTP client in tests) and `auditLog` (where audit lines go).
-export function createApp(store, { adminToken, clock = createClock(), publicUrl, pipelineOff = [], limits, rateLimit, approvalTtlHours, sendToLiaison = createLiaisonClient(), auditLog }) {
+// `sendToLiaison` and `postToLiaison` (replace the HTTP clients in tests) and `auditLog`
+// (where audit lines go).
+export function createApp(store, { adminToken, clock = createClock(), publicUrl, pipelineOff = [], limits, rateLimit, approvalTtlHours, sendToLiaison = createLiaisonClient(), postToLiaison = createLiaisonPoster(), auditLog }) {
   if (!adminToken || adminToken.length < 32) throw new Error('adminToken missing or shorter than 32 chars');
   const now = () => clock.iso();
   const audit = createAudit(store, clock, auditLog ? { log: auditLog } : {});
@@ -300,6 +303,34 @@ export function createApp(store, { adminToken, clock = createClock(), publicUrl,
       }
       await store.patch(path, fields);
       return { updated: Object.keys(fields) };
+    }
+    if (route === 'POST sessions') {
+      // A member's client uploads finished turns. The hub passes them to that member's own
+      // Liaison and keeps nothing but an audit line: count, size and what was redacted.
+      const liaison = await store.get(`workspaces/${wsId}/liaisons/${me.id}`);
+      if (!liaison?.url) throw new HttpError(404, 'no Liaison registered for you in this workspace');
+      const body = await readJson(req);
+      const session = str(body.session, 'session', 80);
+      if (!Array.isArray(body.turns) || !body.turns.length || body.turns.length > 500) throw new HttpError(400, 'turns must be a list of 1 to 500');
+      // The client redacts before it uploads; this is the second pass, in case it did not.
+      const found = {};
+      const clean = (v) => {
+        const out = redactText(String(v ?? ''));
+        for (const [k, n] of Object.entries(out.found)) found[k] = (found[k] || 0) + n;
+        return out.text;
+      };
+      const turns = body.turns.map((t) => ({ turn: t?.turn, role: t?.role, at: t?.at, text: clean(t?.text), tools: (Array.isArray(t?.tools) ? t.tools : []).map(clean), commits: Array.isArray(t?.commits) ? t.commits : [] }));
+      let out;
+      try {
+        out = await postToLiaison(liaison.url, 'ingest', { session, turns });
+      } catch (e) {
+        if (e.status === 400) throw new HttpError(400, e.message);
+        await audit.record(wsId, { type: 'ingest', verdict: 'retry', from: me.id, to: me.id, session, turns: turns.length, detail: String(e.message).slice(0, 200) });
+        throw new HttpError(503, 'your Liaison could not be reached; the upload was not stored');
+      }
+      const redacted = Object.entries(found).map(([k, n]) => `${k}×${n}`).join(', ');
+      await audit.record(wsId, { type: 'ingest', verdict: redacted ? 'redact' : 'allow', from: me.id, to: me.id, session, turns: turns.length, bytes: Buffer.byteLength(JSON.stringify(turns)), ...(redacted ? { detail: redacted } : {}) });
+      return { session, stored: out.stored, lastSync: out.last_sync };
     }
     if (route === 'GET approvals') {
       if (me.kind !== 'person') throw new HttpError(403, 'approvals belong to the member in person, not to a Liaison');

@@ -329,3 +329,30 @@ test('the task state machine has no exits from terminal states', () => {
   assert.equal(canMove('TASK_STATE_SUBMITTED', 'TASK_STATE_COMPLETED'), false);
   assert.equal(canMove('TASK_STATE_INPUT_REQUIRED', 'TASK_STATE_WORKING'), true);
 });
+
+test('session upload: relayed to the member\'s own Liaison, redacted again, audited without content', async (t) => {
+  const posts = [];
+  const postToLiaison = async (url, path, body) => {
+    posts.push({ url, path, body });
+    if (url.includes('down')) throw new Error('connect ECONNREFUSED');
+    if (body.session === 'bad..id') throw Object.assign(new Error('session id must be letters'), { status: 400 });
+    return { stored: body.turns.length, last_sync: '2026-12-08T18:00:00.000Z' };
+  };
+  const h = await start(t, { postToLiaison });
+  const turns = [{ turn: 0, role: 'user', at: '2026-12-08T17:00:00Z', text: 'deploy with the token' }, { turn: 1, role: 'assistant', at: '2026-12-08T17:01:00Z', text: `used ${FAKE_GH}`, tools: [`Bash: curl -H "Authorization: ${FAKE_GH}"`], commits: ['abc1234'] }];
+  const up = await h.call('POST', `/ws/${WS}/sessions`, person('m_bo'), { session: 'bo-s1', turns });
+  assert.deepEqual(up.body, { session: 'bo-s1', stored: 2, lastSync: '2026-12-08T18:00:00.000Z' });
+  assert.deepEqual([posts[0].url, posts[0].path], ['http://m_bo.liaison/', 'ingest'], 'it goes to the uploader\'s own Liaison');
+  assert.ok(!JSON.stringify(posts[0].body).includes(FAKE_GH), 'the hub redacts what the client missed');
+  assert.equal(posts[0].body.turns[1].text, 'used [REDACTED:github-token]');
+  const event = (await h.audit()).find((e) => e.type === 'ingest');
+  assert.deepEqual([event.verdict, event.session, event.turns, event.detail], ['redact', 'bo-s1', 2, 'github-token×2']);
+  assert.ok(!JSON.stringify(await h.audit()).includes('deploy with'), 'no content in the audit log');
+  assert.equal((await h.store.list(`workspaces/${WS}/tasks`, {})).length, 0, 'and nothing stored in the hub');
+
+  assert.equal((await h.call('POST', `/ws/${WS}/sessions`, liaison('m_bo'), { session: 'x', turns })).status, 403, 'a Liaison cannot write its owner\'s history');
+  assert.equal((await h.call('POST', `/ws/${WS}/sessions`, person('m_dee'), { session: 'x', turns })).status, 404);
+  assert.equal((await h.call('POST', `/ws/${WS}/sessions`, person('m_bo'), { session: 'x', turns: [] })).status, 400);
+  assert.equal((await h.call('POST', `/ws/${WS}/sessions`, person('m_bo'), { session: 'bad..id', turns })).status, 400);
+  assert.equal((await h.call('POST', `/ws/${WS}/sessions`, person('m_kai'), { session: 'k1', turns })).status, 503);
+});

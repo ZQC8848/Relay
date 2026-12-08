@@ -5,6 +5,7 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$ROOT"
 [ -x liaison/.venv/bin/python ] || { echo "create the Liaison virtualenv first: cd liaison && uv venv --python 3.13 .venv && uv pip install -p .venv -e '.[dev]'"; exit 1; }
+python3 tools/demo/build_demo.py --out .demo/data
 PIDS=""
 trap 'kill $PIDS 2>/dev/null; rm -f "${SEED:-}"; exit 0' INT TERM EXIT
 # The seed names the Liaisons by their compose host names; here they are local ports.
@@ -17,7 +18,7 @@ port=9201
 for who in Alice Bo Kai; do
   dir=$(echo "$who" | tr '[:upper:]' '[:lower:]')
   LIAISON_OWNER=$who HUB_URL=http://127.0.0.1:8780 PORT=$port LIAISON_PUBLIC_URL="http://127.0.0.1:$port/" \
-    LIAISON_NOTES_DIR="tools/demo/notes/$dir" LIAISON_MODEL=mock liaison/.venv/bin/python -m relay_liaison & PIDS="$PIDS $!"
+    LIAISON_STORE_DIR="$ROOT/.demo/data/stores/$dir" LIAISON_REPO_DIR="$ROOT/.demo/data/repo" LIAISON_MODEL="${LIAISON_MODEL:-mock}" liaison/.venv/bin/python -m relay_liaison & PIDS="$PIDS $!"
   port=$((port + 1))
 done
 wait

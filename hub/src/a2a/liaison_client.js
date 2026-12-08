@@ -17,6 +17,18 @@ async function googleIdToken(audience) {
   return token;
 }
 
+// Plain JSON POST to a path on a Liaison (session upload). Same authentication as A2A calls.
+export function createLiaisonPoster({ auth = process.env.LIAISON_AUTH || 'none', timeoutMs = 20_000, fetchImpl = fetch } = {}) {
+  return async function post(url, path, body) {
+    const headers = { 'content-type': 'application/json' };
+    if (auth === 'google-id-token') headers.authorization = `Bearer ${await googleIdToken(new URL(url).origin)}`;
+    const r = await fetchImpl(new URL(path, url), { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
+    const out = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error(out.error || `Liaison answered HTTP ${r.status}`), { status: r.status });
+    return out;
+  };
+}
+
 export function createLiaisonClient({ auth = process.env.LIAISON_AUTH || 'none', timeoutMs = Number(process.env.LIAISON_TIMEOUT_MS || 120_000), fetchImpl = fetch } = {}) {
   // Returns the Liaison's task (or bare message) as protocol JSON; throws if it could not be reached.
   return async function send(url, { text, relay }) {

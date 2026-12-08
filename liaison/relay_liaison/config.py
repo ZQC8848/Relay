@@ -9,7 +9,8 @@ class Config:
     owner: str  # the member this Liaison speaks for
     hub_url: str
     public_url: str  # the URL its Agent Card advertises
-    notes_dir: Path
+    store_dir: Path  # this member's uploaded sessions and their summaries
+    repo_dir: Path | None = None  # a clone of the team repository, for git verification
     model: str = "mock"
     port: int = 8080
 
@@ -20,7 +21,8 @@ class Config:
             owner=os.environ["LIAISON_OWNER"],
             hub_url=os.environ["HUB_URL"].rstrip("/"),
             public_url=os.environ.get("LIAISON_PUBLIC_URL", f"http://127.0.0.1:{port}/"),
-            notes_dir=Path(os.environ.get("LIAISON_NOTES_DIR", "notes")),
+            store_dir=Path(os.environ.get("LIAISON_STORE_DIR", "store")),
+            repo_dir=Path(os.environ["LIAISON_REPO_DIR"]) if os.environ.get("LIAISON_REPO_DIR") else None,
             model=os.environ.get("LIAISON_MODEL", "mock"),
             port=port,
         )

@@ -11,7 +11,7 @@ CSCI 599 (Agentic AI, Fall 2026) final capstone. Individual project.
 
 ## Status
 
-Gateway stage (P2). What runs today:
+Spokesperson stage (P3). What runs today:
 
 - the hub from M1 (workspaces, members, broadcasts) plus a clock that tests and demos can
   move, and scheduled presence per member time zone;
@@ -20,32 +20,39 @@ Gateway stage (P2). What runs today:
   limit, input screening, audit, output redaction) and calls the member's Liaison;
 - approvals held by the hub: a task that needs its owner's consent waits at input-required
   until the owner decides in person, for hours if need be;
-- a Liaison skeleton: an A2A v1.0 agent on the official SDK that answers from its owner's
-  notes with a deterministic mock model;
-- `qca2a enable --home`, which pins a git worktree to one identity so three members can be
-  simulated on one machine.
+- session capture: a Claude Code hook uploads each finished turn to the member's own
+  Liaison, with secrets removed on the member's machine first;
+- the Spokesperson: a Liaison answers questions about its owner's work from session
+  summaries, transcripts and git, cites the turns and commits it relies on, has every
+  citation checked, and labels the claim landed, discussed only or reversed by what git
+  and later sessions show;
+- `qca2a ask`, `approvals`, `approve` and `deny` from the command line.
 
-Not built yet: session capture, retrieval with git verification, the real disclosure
-policy and the Discord approval flow, planning, memory, evaluation, cloud deployment. The
-full design is in [docs/design.html](docs/design.html) (open it in a browser).
+Not built yet: the Hermes backend for the Liaison, the full disclosure policy and the
+Discord approval flow, planning, memory, the evaluation harness beyond ten gold questions,
+cloud deployment. The full design is in [docs/design.html](docs/design.html) (open it in a
+browser).
 
 ## Run it locally
 
-Needs Node 22+, Python 3.13 with [uv](https://docs.astral.sh/uv/), and optionally Docker.
-Nothing here calls a model or a cloud service.
+Needs Node 22+, Python 3.13 with [uv](https://docs.astral.sh/uv/), git, and optionally
+Docker. Nothing here calls a model or a cloud service unless you pick a real model.
 
 ```sh
 cd liaison && uv venv --python 3.13 .venv && uv pip install -p .venv -e ".[dev]" && cd ..
 
-docker compose up --build -d          # or, without Docker: tools/demo/up-local.sh
+python3 tools/demo/build_demo.py --out .demo/data   # the demo team's repository and sessions
+docker compose up --build -d                        # or, without Docker: tools/demo/up-local.sh
 liaison/.venv/bin/python tools/demo/minimal_scenario.py
-tools/demo/setup-worktrees.sh         # three members as three worktrees under .demo/
 docker compose down
+
+liaison/.venv/bin/python eval/run_gold.py           # ten questions with known answers, mock model
+VERTEX_PROJECT=<project> liaison/.venv/bin/python eval/run_gold.py --model vertex:deepseek-ai/deepseek-v4.1-flash-maas
 ```
 
 Tests: `cd hub && npm test`, `npm test` (CLI), `cd liaison && .venv/bin/pytest`, and
-`liaison/.venv/bin/python hub/test/a2a.sdk.test.py` (the gateway driven by the official
-A2A SDK client; it starts its own hub and Liaison).
+`liaison/.venv/bin/python hub/test/a2a.sdk.test.py` (transcript upload through to a cited
+answer, with the official A2A SDK client as the asker; it starts its own hub and Liaison).
 
 ## Layout
 

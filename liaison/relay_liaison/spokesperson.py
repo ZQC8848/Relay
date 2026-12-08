@@ -1,35 +1,35 @@
 """The Spokesperson role: answer an inbound question about the owner's work.
 
-This is the skeleton. Retrieval is plain word overlap over markdown notes; ranking, git
-verification and a real disclosure policy replace it later. What is already final is the
-shape of the two outcomes: an answer (text, the sources it rests on, the time it was true
-as of), or a request for the owner's approval.
+One answer is one pass through four steps, each of which can be inspected afterwards:
 
-Disclosure in the skeleton is one rule: notes under `private/` and anything asked for as a
-raw transcript are shared only with the owner's grant. The Liaison never waits for that
-grant itself. It ends the run asking for it; the hub holds the task, and when the owner
-has decided the hub starts a new run that carries the decision.
+    retrieve   climb the ladder until the evidence is enough      retrieval/ladder.py
+    compose    the model writes a claim and cites its sources     model.py
+    check      every citation must exist and contain its quote    retrieval/citations.py
+    verify     git and later sessions decide the status label     retrieval/git_verify.py
+
+The model never decides what is true about the repository and never has the last word on
+its own citations. An answer whose citations cannot be confirmed is retried once and then
+withheld.
+
+Disclosure in this stage is one rule: a raw transcript is shared only with the owner's
+grant. The Liaison never waits for that grant itself. It ends the run asking for it; the
+hub holds the task, and when the owner has decided the hub starts a new run that carries
+the decision.
 """
 import re
-from dataclasses import dataclass
-from pathlib import Path
+from dataclasses import dataclass, field
 
 from .clock import Clock
 from .model import Model
+from .retrieval import citations as citation_check
+from .retrieval.git_verify import verify
+from .retrieval.ladder import climb
+from .retrieval.repo import Repo
+from .store import SessionStore
 
-_WORD = re.compile(r"[a-z0-9]{3,}")
-_STOP = {"the", "and", "for", "did", "does", "what", "about", "with", "that", "this", "has", "have", "was", "were", "who", "why", "how"}
-
-
-@dataclass(frozen=True)
-class Answer:
-    text: str
-    citations: list[str]
-    as_of: str
-
-    def render(self) -> str:
-        sources = f" [sources: {', '.join(self.citations)}]" if self.citations else ""
-        return f"{self.text}{sources} (as of {self.as_of})"
+RAW_SCOPE = "raw-transcript"
+_RAW = re.compile(r"\b(?:raw|full|entire|verbatim)\b[^.?!]{0,40}\b(?:transcripts?|session logs?|logs?)\b|\btranscripts?\b", re.I)
+MAX_ATTEMPTS = 2
 
 
 @dataclass(frozen=True)
@@ -38,37 +38,57 @@ class ApprovalNeeded:
     reason: str
 
 
-RAW_SCOPE = "raw-transcript"
-_RAW = re.compile(r"\b(?:raw|full|entire|verbatim)\b[^.?!]{0,40}\b(?:transcripts?|session logs?|logs?)\b|\btranscripts?\b", re.I)
+@dataclass(frozen=True)
+class Answer:
+    claim: str
+    status: str  # landed | discussed_only | reversed | unknown
+    citations: list[dict]
+    as_of: str  # the owner's last sync: nothing later than this is known
+    confidence: str  # high | medium | low
+    withheld: list[str] = field(default_factory=list)
+    trace: list[dict] = field(default_factory=list)
+    transcript: str | None = None
+    why: str = ""  # what the status label rests on; shown when the claim alone would mislead
+
+    def to_json(self) -> dict:
+        out = {"claim": self.claim, "status": self.status, "citations": self.citations, "as_of": self.as_of, "confidence": self.confidence, "withheld": self.withheld}
+        return {**out, "transcript": self.transcript} if self.transcript else out
+
+    def render(self) -> str:
+        refs = [f"commit {c['commit']}" if "commit" in c else f"{c['session']}#{c['turn']}" for c in self.citations]
+        # A reversed claim often describes the state before it was undone, so say what undid it.
+        label = f"reversed: {self.why}" if self.status == "reversed" and self.why else self.status.replace("_", " ")
+        parts = [self.claim, f"[{label}]"]
+        if refs:
+            parts.append(f"[sources: {', '.join(refs)}]")
+        if self.withheld:
+            parts.append(f"[withheld: {', '.join(self.withheld)}]")
+        parts.append(f"(as of {self.as_of})")
+        text = " ".join(parts)
+        return f"{text}\n\n{self.transcript}" if self.transcript else text
 
 
-def _words(text: str) -> set[str]:
-    return set(_WORD.findall(text.lower())) - _STOP
+def _key(citation: dict) -> tuple:
+    return ("commit", citation["commit"]) if "commit" in citation else ("turn", citation["session"], citation["turn"])
 
 
 class Spokesperson:
-    def __init__(self, owner: str, notes_dir: Path, model: Model, clock: Clock) -> None:
+    def __init__(self, owner: str, store: SessionStore, repo: Repo, model: Model, clock: Clock) -> None:
         self.owner = owner
-        self.notes_dir = notes_dir
+        self.store = store
+        self.repo = repo
         self.model = model
         self.clock = clock
 
-    def _search(self, question: str, private: bool = False, limit: int = 2) -> list[tuple[str, str]]:
-        """Best-matching note lines as (citation, line), most overlap first, ties by path."""
-        asked = _words(question)
-        scored = []
-        for path in sorted(self.notes_dir.rglob("*.md")):
-            if not private and "private" in path.relative_to(self.notes_dir).parts:
-                continue
-            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-                line = line.strip()
-                if not line or line.startswith("#"):
-                    continue
-                overlap = len(asked & _words(line))
-                if overlap:
-                    scored.append((-overlap, f"{path.relative_to(self.notes_dir)}:{number}", line))
-        scored.sort()
-        return [(cite, line) for _, cite, line in scored[:limit]]
+    async def summarize_idle(self) -> list[str]:
+        """Writes the four-part summary of every session that has gone quiet. Returns their ids."""
+        done = []
+        for session in self.store.stale(await self.clock.now()):
+            turns = self.store.turns(session)
+            summary = await self.model.summarize(self.owner, turns)
+            self.store.save_summary(session, {"session": session, "through_turn": turns[-1]["turn"], "at": turns[-1]["at"], **summary})
+            done.append(session)
+        return done
 
     async def answer(self, question: str, decision: dict | None = None) -> Answer | ApprovalNeeded:
         """`decision` is the owner's ruling as relayed by the hub: {"kind": "grant"|"deny", "scope": ...}."""
@@ -76,8 +96,38 @@ class Spokesperson:
         granted = bool(decision) and decision.get("kind") == "grant" and decision.get("scope") == RAW_SCOPE
         if wants_raw and decision is None:
             return ApprovalNeeded(RAW_SCOPE, f"share {self.owner}'s raw session transcript with the asker")
-        hits = self._search(question, private=granted)
-        text = await self.model.answer(self.owner, question, [line for _, line in hits])
-        if wants_raw and not granted:
-            text = f"{self.owner} declined to share the raw transcript. What I can say: {text}"
-        return Answer(text=text, citations=[cite for cite, _ in hits], as_of=await self.clock.now())
+        withheld = [RAW_SCOPE] if wants_raw and not granted else []
+
+        await self.summarize_idle()
+        as_of = self.store.last_sync() or await self.clock.now()
+        evidence, trace = await climb(question, self.owner, self.store, self.repo, self.model)
+        if not evidence:
+            return Answer(f"I have no record of {self.owner} working on that.", "unknown", [], as_of, "low", withheld, trace)
+
+        # Compose, then check the citations; one retry that tells the model what was wrong.
+        claim, cited, problems = "", [], []
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            draft = await self.model.compose(self.owner, question, evidence, problems)
+            claim = draft.get("claim") if isinstance(draft, dict) else None
+            cited, problems = citation_check.check(draft.get("citations") if isinstance(draft, dict) else [], self.store, self.repo)
+            if not isinstance(claim, str) or not claim.strip():
+                problems = [*problems, "the answer has no claim"]
+            trace.append({"step": "citations", "attempt": attempt, "accepted": len(cited), "problems": problems})
+            if not problems and cited:
+                break
+        if problems or not cited:
+            return Answer("I found related material but could not tie an answer to a source I can verify.", "unknown", [], as_of, "low", withheld, trace)
+
+        ruling = await verify(question, claim, cited, self.owner, self.store, self.repo, self.model)
+        trace.append({"step": "verify", "status": ruling["status"], "why": ruling["why"]})
+        extra, _ = citation_check.check(ruling["commits"] + ([ruling["by"]] if "by" in ruling else []), self.store, self.repo)
+        seen = {_key(c) for c in cited}
+        cited = cited + [c for c in extra if _key(c) not in seen]
+        confidence = "low" if attempt > 1 else "high" if ruling["status"] in ("landed", "reversed") else "medium"
+
+        transcript = None
+        if wants_raw and granted:
+            session = next(c["session"] for c in cited if "session" in c) if any("session" in c for c in cited) else None
+            if session:
+                transcript = f"Transcript of {session}:\n" + "\n".join(f"{t['role']}: {t['text']}" for t in self.store.turns(session))
+        return Answer(claim.strip()[:1200], ruling["status"], cited, as_of, confidence, withheld, trace, transcript, ruling["why"])

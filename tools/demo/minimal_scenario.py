@@ -25,10 +25,11 @@ TOKEN = {m["name"]: m["token"] for m in SEED["members"]}
 WS = SEED["workspaces"][0]["id"]
 # Every question goes to the hub's gateway path for the member; nobody calls a Liaison directly.
 LIAISONS = {m["name"]: f"{HUB}/a2a/{WS}/{m['id']}" for m in SEED["members"]}
+# question, text the answer must contain, status label, and the owner's last sync (the "as of" time)
 QUESTIONS = {
-    "Alice": ("What did Alice change in the viewer?", "WebGPU"),
-    "Bo": ("What did Bo decide about caching splat tiles?", "Redis with a 15 minute TTL"),
-    "Kai": ("What did Kai change about the densification threshold?", "0.0002"),
+    "Alice": ("Did the viewer move to WebGPU?", "WebGPU", "landed", "2026-12-08T17:31"),
+    "Bo": ("What did Bo decide about caching splat tiles?", "Redis with a 15 minute TTL", "landed", "2026-12-08T06:06"),
+    "Kai": ("Does training use SH degree 3?", "SH degree", "reversed", "2026-12-08T10:21"),
 }
 results: list[bool] = []
 
@@ -90,16 +91,16 @@ async def main() -> None:
             check("identities do not cross: the post is not in Alice's own inbox", mine["unread"] == [])
 
             for owner, url in LIAISONS.items():
-                question, expected = QUESTIONS[owner]
+                question, expected, status, synced = QUESTIONS[owner]
                 card, task = await ask(http, url, question)
                 text = task.artifacts[0].parts[0].text if task and task.artifacts else ""
-                check(f"through the hub, {owner}'s Liaison answers from {owner}'s notes, dated by the hub clock",
+                check(f"through the hub, {owner}'s Liaison answers from {owner}'s sessions: {status}, cited, as of the last sync",
                       card.supported_interfaces[0].url == url and card.name == f"{owner}'s Liaison" and task.status.state == TaskState.TASK_STATE_COMPLETED
-                      and expected in text and "as of 2026-12-09T02:0" in text and "sources:" in text, text[:110])
+                      and expected in text and f"[{status}" in text and f"as of {synced}" in text and "sources:" in text, text[:140])
 
             _, task = await ask(http, LIAISONS["Bo"], "What did Kai change about the densification threshold?")
             text = task.artifacts[0].parts[0].text
-            check("Bo's Liaison knows nothing of Kai's notes", "0.0002" not in text and "no record" in text, text[:80])
+            check("Bo's Liaison does not speak for Kai's sessions or commits", "0.0002" not in text and "no record" in text, text[:80])
 
             _, audit = await hub(http, "GET", f"/admin/audit?workspace={WS}", admin=True)
             routed = [e for e in audit["events"] if e.get("event") == "dispatched"]

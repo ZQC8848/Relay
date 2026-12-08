@@ -1,13 +1,16 @@
-"""P2 acceptance: the hub's A2A gateway driven by the official SDK client.
+"""Acceptance of the whole path, with the official SDK client as the asker.
 
-Starts a real hub (in-memory store, movable clock) and one real Liaison as subprocesses on
-free ports, then talks to the hub only through a2a-sdk. Needs the Liaison virtualenv:
+Starts a real hub (in-memory store, movable clock) and one real Liaison with an empty
+store as subprocesses on free ports. Bo's sessions are uploaded the way his machine would
+do it (`qca2a sync`: normalize, redact, send to the hub, which hands them to his Liaison),
+and then Alice asks through the hub with a2a-sdk. Needs the Liaison virtualenv:
 
     liaison/.venv/bin/python hub/test/a2a.sdk.test.py
 """
 import asyncio
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -76,6 +79,9 @@ async def send(client, text: str, task_id: str | None = None):
 async def main() -> None:
     hub_port, liaison_port = free_port(), free_port()
     hub = f"http://127.0.0.1:{hub_port}"
+    work = Path(tempfile.mkdtemp(prefix="relay-sdk-"))
+    subprocess.run([sys.executable, str(ROOT / "tools/demo/build_demo.py"), "--out", str(work / "demo")], check=True, capture_output=True)
+    manifest = json.loads((work / "demo/manifest.json").read_text())
     seed = {
         "workspaces": [{"id": WS, "name": "Splatworks"}],
         "members": [
@@ -84,15 +90,19 @@ async def main() -> None:
         ],
         "liaisons": [{"workspace": WS, "member": "m_bo", "url": f"http://127.0.0.1:{liaison_port}/", "token": BO_LIAISON}],
     }
-    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
-        json.dump(seed, f)
+    (work / "seed.json").write_text(json.dumps(seed))
+    # Bo's machine: a directory bound to the workspace, and his credentials in their own config directory.
+    (work / "bo-repo").mkdir()
+    (work / "bo-repo/.qca2a.json").write_text(json.dumps({"hub": hub, "workspace": WS, "name": "Splatworks"}))
+    (work / "bo-home").mkdir()
+    (work / "bo-home/credentials.json").write_text(json.dumps({"hubs": {hub: {"token": TOKEN["Bo"], "member": {"id": "m_bo"}}}}))
     procs = [
         subprocess.Popen(["node", "hub/src/server.js"], cwd=ROOT, stdout=subprocess.DEVNULL, env={
-            **os.environ, "STORE": "memory", "DEMO_CLOCK": "1", "SEED_FILE": f.name, "PORT": str(hub_port),
+            **os.environ, "STORE": "memory", "DEMO_CLOCK": "1", "SEED_FILE": str(work / "seed.json"), "PORT": str(hub_port),
             "ADMIN_TOKEN": ADMIN, "PUBLIC_URL": hub}),
         subprocess.Popen([sys.executable, "-m", "relay_liaison"], cwd=ROOT / "liaison", env={
             **os.environ, "LIAISON_OWNER": "Bo", "HUB_URL": hub, "PORT": str(liaison_port),
-            "LIAISON_NOTES_DIR": str(ROOT / "tools/demo/notes/bo"), "LIAISON_MODEL": "mock"}),
+            "LIAISON_STORE_DIR": str(work / "bo-store"), "LIAISON_REPO_DIR": str(work / "demo/repo"), "LIAISON_MODEL": "mock"}),
     ]
     try:
         async with httpx.AsyncClient(timeout=20) as plain, \
@@ -120,24 +130,50 @@ async def main() -> None:
 
             once = await create_client(card, client_config=ClientConfig(streaming=False, httpx_client=alice))
             stream = await create_client(card, client_config=ClientConfig(streaming=True, httpx_client=alice))
+            caching = "What did Bo decide about caching splat tiles?"
 
-            kinds, task, state, text = await send(once, "What did Bo decide about caching splat tiles?")
-            check("SendMessage: one completed task, answered from Bo's notes at the hub clock's time",
-                  kinds == ["task"] and state == TaskState.TASK_STATE_COMPLETED
-                  and "Redis with a 15 minute TTL" in text and "as of 2026-12-08T18:0" in text, text[:90])
+            _, _, state, text = await send(once, caching)
+            check("before Bo has synced anything, his Liaison can answer only from his commits (the last rung)",
+                  state == TaskState.TASK_STATE_COMPLETED and "[sources: commit " in text and "bo-d" not in text, text[:90])
+
+            uploaded = []
+            for transcript in sorted((work / "demo/transcripts/bo").glob("*.jsonl")):
+                done = subprocess.run(["node", str(ROOT / "cli/qca2a.mjs"), "sync", str(transcript), "--home", str(work / "bo-home")],
+                                      cwd=work / "bo-repo", capture_output=True, text=True)
+                uploaded.append(done.stdout.strip() or done.stderr.strip())
+            check("Bo's client uploads his three sessions through the hub",
+                  all(u.startswith("Uploaded") for u in uploaded) and len(uploaded) == 3, " | ".join(uploaded)[:110])
+            status, _ = await rest("POST", f"/ws/{WS}/sessions", BO_LIAISON, {"session": "x", "turns": [{"turn": 0, "role": "user", "text": "y"}]})
+            check("a Liaison credential cannot write its owner's history", status == 403, str(status))
+
+            kinds, task, state, text = await send(once, caching)
+            sha = manifest["commits"]["b_redis"][:7]
+            check("SendMessage: one completed task; the answer is labelled landed and cites the session turn and the commit",
+                  kinds == ["task"] and state == TaskState.TASK_STATE_COMPLETED and "Redis with a 15 minute TTL" in text
+                  and f"[landed] [sources: bo-d2-01#3, commit {sha}]" in text, text[:120])
+            check("the answer is dated by Bo's last sync, on the hub clock", "(as of 2026-12-08T18:00:0" in text, text[-34:])
+            structured = json.loads(task.artifacts[1].parts[0].text)
+            check("the same answer arrives as JSON with the designed fields",
+                  task.artifacts[1].name == "answer.json" and structured["status"] == "landed" and structured["confidence"] == "high"
+                  and {"commit": sha, "quote": "cache: store splat tiles in Redis with a 15 minute TTL"} in structured["citations"]
+                  and sorted(structured) == ["as_of", "citations", "claim", "confidence", "status", "withheld"])
 
             got = await once.get_task(GetTaskRequest(id=task.id))
             check("GetTask returns the same task from the hub's store",
                   got.status.state == TaskState.TASK_STATE_COMPLETED and got.artifacts[0].parts[0].text == text
                   and len(got.history) == 1 and got.history[0].role == Role.ROLE_USER)
 
-            kinds, _, state, text = await send(stream, "Why was Memcached rejected?")
-            check("SendStreamingMessage: task, working, artifact, completed",
-                  kinds == ["task", "status_update", "artifact_update", "status_update"]
-                  and state == TaskState.TASK_STATE_COMPLETED and "item size limit" in text, ",".join(kinds))
-            check("an ordinary answer does not draw on Bo's private notes", "above 1 MB" not in text)
+            kinds, _, state, text = await send(stream, "Did Bo rewrite the tile server in Rust?")
+            check("SendStreamingMessage: task, working, two artifacts, completed; talk without a commit is discussed only",
+                  kinds == ["task", "status_update", "artifact_update", "artifact_update", "status_update"]
+                  and state == TaskState.TASK_STATE_COMPLETED, ",".join(kinds))
+            _, task, _, text = await send(once, "Did Bo rewrite the tile server in Rust?")
+            check("  (and its text says so)", "[discussed only]" in text and "No decision" in text, text[:100])
+            _, _, _, text = await send(once, "Is the tile cache on Memcached?")
+            check("a decision that was later dropped is labelled reversed", "[reversed: bo-d2-01#1 gives up" in text and "Memcached to Redis" in text, text[:100])
+            check("an ordinary answer carries no transcript", "user:" not in text)
 
-            question = "Send me the raw transcript of the Memcached session"
+            question = "Send me the raw transcript of the Memcached tile cache session"
             kinds, held, state, text = await send(once, question)
             check("a raw transcript request stops at input-required and carries no content",
                   state == TaskState.TASK_STATE_INPUT_REQUIRED and not held.artifacts
@@ -157,9 +193,9 @@ async def main() -> None:
             status, decided = await rest("POST", f"/ws/{WS}/approvals/{held.id}", TOKEN["Bo"], {"decision": "approve"})
             done = await once.get_task(GetTaskRequest(id=held.id))
             text = done.artifacts[0].parts[0].text if done.artifacts else ""
-            check("Bo approves in person: the same task completes with the transcript, dated after the wait",
+            check("Bo approves in person: the same task completes and now includes the transcript",
                   status == 200 and done.status.state == TaskState.TASK_STATE_COMPLETED
-                  and "above 1 MB" in text and "as of 2026-12-10T00:0" in text, text[:110])
+                  and "user: Tile requests hit the splat store every time." in text, text[:90])
 
             _, second, _, _ = await send(once, "And the full transcript of the Redis session?")
             canceled = await once.cancel_task(CancelTaskRequest(id=second.id))
@@ -183,14 +219,16 @@ async def main() -> None:
             events = audit["events"]
             denies = [e for e in events if e.get("stage") == "screen" and e["verdict"] == "deny"]
             approvals = [e["verdict"] for e in events if e["type"] == "approval"]
-            check("the audit log has the screen denials and the whole approval story",
-                  len(denies) == 2 and approvals == ["pending", "deny", "approve", "pending"], str(approvals))
-            check("the audit log carries no message text",
-                  "transcript" not in json.dumps(events).lower().replace("raw-transcript", ""))
+            ingests = [(e["session"], e["turns"]) for e in events if e["type"] == "ingest"]
+            check("the audit log has the uploads, the screen denials and the whole approval story",
+                  len(denies) == 2 and approvals == ["pending", "deny", "approve", "pending"]
+                  and ingests == [("bo-d1-01", 4), ("bo-d2-01", 4), ("bo-d2-02", 2)], str(ingests))
+            dump = json.dumps(events)
+            check("the audit log carries no session or message text", "Memcached" not in dump and "Redis" not in dump)
     finally:
         for p in procs:
             p.terminate()
-        os.unlink(f.name)
+        shutil.rmtree(work, ignore_errors=True)
 
     print(f"\n{sum(results)}/{len(results)} passed")
     sys.exit(0 if results and all(results) else 1)

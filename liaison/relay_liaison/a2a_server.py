@@ -5,6 +5,8 @@ hops deep, the owner's decision on an approval) arrives in the message under
 `metadata.relay`; the hub strips that key from anything a caller sends, so here it can be
 trusted. On Cloud Run the trust is enforced by IAM: only the hub's service account may invoke.
 """
+import json
+
 from google.protobuf.json_format import MessageToDict
 from a2a.helpers.proto_helpers import new_task_from_user_message
 from a2a.server.agent_execution import AgentExecutor, RequestContext
@@ -36,7 +38,9 @@ class LiaisonExecutor(AgentExecutor):
             ask = {"relay": {"approval": {"scope": answer.scope, "reason": answer.reason}}}
             await updater.requires_input(updater.new_agent_message([Part(text=answer.reason)], metadata=ask))
             return
+        # Two artifacts: the sentence a person reads, and the same answer as structured JSON.
         await updater.add_artifact([Part(text=answer.render())], name="answer")
+        await updater.add_artifact([Part(text=json.dumps(answer.to_json(), ensure_ascii=False))], name="answer.json")
         await updater.complete()
 
     async def cancel(self, context: RequestContext, event_queue: EventQueue) -> None:
@@ -58,7 +62,7 @@ def agent_card(config: Config) -> AgentCard:
             AgentSkill(
                 id="ask",
                 name=f"Ask about {config.owner}'s work",
-                description=f"Question answering over {config.owner}'s project notes.",
+                description=f"Question answering over {config.owner}'s sessions and commits.",
                 tags=["qa"],
             )
         ],
@@ -74,9 +78,23 @@ def build_app(config: Config, spokesperson: Spokesperson) -> Starlette:
     async def health(_request):
         return JSONResponse({"ok": True, "owner": config.owner, "model": spokesperson.model.name})
 
+    async def ingest(request):
+        """Turns of one session, already normalized and redacted by the owner's client."""
+        try:
+            body = await request.json()
+            stored = spokesperson.store.append(body["session"], body["turns"], await spokesperson.clock.now())
+        except (ValueError, KeyError, TypeError) as e:
+            return JSONResponse({"error": str(e) or "bad request"}, status_code=400)
+        return JSONResponse({"session": body["session"], "stored": stored, "last_sync": spokesperson.store.last_sync()})
+
+    async def maintain(_request):
+        return JSONResponse({"summarized": await spokesperson.summarize_idle()})
+
     return Starlette(
         routes=[
             Route("/health", health),
+            Route("/ingest", ingest, methods=["POST"]),
+            Route("/maintain", maintain, methods=["POST"]),
             *create_agent_card_routes(card),
             *create_jsonrpc_routes(handler, "/"),
         ]
