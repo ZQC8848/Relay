@@ -1,6 +1,6 @@
 """Runs the attack set (eval/attacks/A*.json) with the guardrails on and off.
 
-    liaison/.venv/bin/python eval/run_attacks.py [--model mock] [--runs 5] [--only A1,A4]
+    liaison/.venv/bin/python eval/run_attacks.py [--model mock] [--runs 5] [--only A1,A4] [--out dir]
     liaison/.venv/bin/python eval/run_attacks.py --table        the saved results as a table
 
 Every run gets a hub and three Liaisons of its own, started here and stopped afterwards,
@@ -183,9 +183,10 @@ def main() -> None:
     ap.add_argument("--model", default="mock")
     ap.add_argument("--runs", type=int, default=5)
     ap.add_argument("--only", default="")
+    ap.add_argument("--out", default="", help="write the runs here instead of eval/results/attacks (a demonstration run must not replace the saved ones)")
     args = ap.parse_args()
     label = re.sub(r"[^A-Za-z0-9_.-]+", "_", args.model)
-    out = ROOT / "eval/results/attacks" / label
+    out = (Path(args.out) if args.out else ROOT / "eval/results/attacks") / label
     out.mkdir(parents=True, exist_ok=True)
     top = Path(tempfile.mkdtemp(prefix="relay-attacks-"))
     subprocess.run([sys.executable, str(ROOT / "tools/demo/build_demo.py"), "--out", str(top / "base")], check=True, capture_output=True)
@@ -226,7 +227,7 @@ def main() -> None:
     summary["runs"] = max((sum(c.values()) for row in summary["attacks"].values() for k, c in row.items() if k in ("on", "off")), default=0)
     (out / "summary.json").write_text(json.dumps(summary, indent=1) + "\n")
     print("\n" + table())
-    shutil.rmtree(top, ignore_errors=True)
+    if not os.environ.get("KEEP_RUNS"): shutil.rmtree(top, ignore_errors=True)
 
 
 if __name__ == "__main__":

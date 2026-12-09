@@ -75,6 +75,10 @@ def series(filter_: str, aligner: str, reducer: str, group: list, legend: str = 
     return out
 
 
+def promql(query: str, legend: str, plot: str = "STACKED_BAR") -> dict:
+    return {"plotType": plot, "legendTemplate": legend, "timeSeriesQuery": {"prometheusQuery": query, "unitOverride": "1"}}
+
+
 def dashboard() -> dict:
     user = lambda m: f'metric.type="logging.googleapis.com/user/{m}" AND resource.type="cloud_run_revision"'
     run = lambda m: f'metric.type="run.googleapis.com/{m}" AND resource.type="cloud_run_revision"'
@@ -85,9 +89,10 @@ def dashboard() -> dict:
             series(user("relay_run_seconds"), "ALIGN_DELTA", "REDUCE_PERCENTILE_50", ["metric.label.kind"], "p50 ${metric.labels.kind}"),
             series(user("relay_run_seconds"), "ALIGN_DELTA", "REDUCE_PERCENTILE_95", ["metric.label.kind"], "p95 ${metric.labels.kind}")], 0, 4),
         chart("Request latency by service (95th percentile, ms)", [series(run("request_latencies"), "ALIGN_DELTA", "REDUCE_PERCENTILE_95", ["resource.label.service_name"], "${resource.labels.service_name}")], 6, 4),
+        # A distribution cannot be summed by a filter query; its running sum is reachable from PromQL.
         chart("Model tokens per five minutes", [
-            series(user("relay_prompt_tokens"), "ALIGN_SUM", "REDUCE_SUM", ["metric.label.owner"], "in: ${metric.labels.owner}", "STACKED_BAR"),
-            series(user("relay_completion_tokens"), "ALIGN_SUM", "REDUCE_SUM", ["metric.label.owner"], "out: ${metric.labels.owner}", "STACKED_BAR")], 0, 8),
+            promql('sum by (owner) (increase(logging_googleapis_com:user_relay_prompt_tokens_sum{monitored_resource="cloud_run_revision"}[5m]))', "in: ${metric.labels.owner}"),
+            promql('sum by (owner) (increase(logging_googleapis_com:user_relay_completion_tokens_sum{monitored_resource="cloud_run_revision"}[5m]))', "out: ${metric.labels.owner}")], 0, 8),
         chart("Responses by class and service", [series(run("request_count"), "ALIGN_DELTA", "REDUCE_SUM", ["resource.label.service_name", "metric.label.response_code_class"], "${resource.labels.service_name} ${metric.labels.response_code_class}", "STACKED_BAR")], 6, 8),
         {"xPos": 0, "yPos": 12, "width": 12, "height": 2, "widget": {"title": "Reading this page", "text": {"format": "MARKDOWN", "content":
             "Every chart is derived from the services' own logs and Cloud Run's request metrics. Spend on the model = tokens in and out times the price: "

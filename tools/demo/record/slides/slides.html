@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Relay demo slides</title>
+<style>
+  html, body { margin: 0; background: #101010; color: #ecebe6; font-family: -apple-system, "Helvetica Neue", system-ui, sans-serif; }
+  section { width: 1920px; height: 1080px; box-sizing: border-box; padding: 110px 140px; display: none; flex-direction: column; justify-content: center; }
+  section.on { display: flex; }
+  h1 { font-size: 92px; margin: 0 0 18px; letter-spacing: -.02em; }
+  h2 { font-size: 54px; margin: 0 0 44px; letter-spacing: -.01em; }
+  p.lead { font-size: 38px; line-height: 1.35; color: #c9c6bc; max-width: 1400px; margin: 0 0 40px; }
+  .mono { font-family: "SF Mono", Menlo, monospace; }
+  .foot { font-size: 24px; color: #8f8b80; margin-top: 48px; line-height: 1.5; }
+  table { border-collapse: collapse; font-size: 32px; width: 100%; }
+  th, td { text-align: right; padding: 18px 22px; border-bottom: 1px solid #33312c; font-variant-numeric: tabular-nums; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: #8f8b80; font-weight: 500; font-size: 24px; }
+  tr.us td { color: #fff; font-weight: 650; }
+  .good { color: #62b884; } .bad { color: #ea7068; }
+  ol { font-size: 38px; line-height: 1.4; margin: 0; padding-left: 1.2em; max-width: 1560px; }
+  ol li { margin-bottom: 26px; } ol li span { color: #8f8b80; }
+</style>
+</head>
+<body>
+<section id="title">
+  <h1>Relay</h1>
+  <p class="lead">A team's coding agents answer for each other across time zones, without reading each other's history.</p>
+  <p class="foot mono">github.com/ZQC8848/Relay · deployed services built from commit <span class="commit"></span><br>Hub and three Liaisons on Google Cloud Run · model: DeepSeek V4.1 Flash on Vertex AI<br>Narration: synthetic voice (ElevenLabs), reading the script in docs/demo/storyboard.md<br>Demo history is scripted. One developer plays all three members; the hub's clock is moved by hand and every move is shown.</p>
+</section>
+<section id="results">
+  <h2>What was measured</h2>
+  <table>
+    <tr><th>12 scripted teams · 132 probes a run · 5 runs · graded by rule</th><th>Answer accuracy</th><th>Reversed decisions caught</th><th>Leakage</th><th>Approvals per member per day</th></tr>
+    <tr class="us"><td>Relay</td><td class="good">91% ± 1</td><td class="good">96%</td><td class="good">0%</td><td>0.31</td></tr>
+    <tr><td>Shared memory pool (every agent reads everyone's history)</td><td>65% ± 1</td><td>96%</td><td class="bad">38%</td><td>0</td></tr>
+    <tr><td>Relay without the git check</td><td>81%</td><td class="bad">8% ± 3</td><td>0%</td><td>0.31</td></tr>
+  </table>
+  <p class="foot">Model: DeepSeek V4.1 Flash, 2026-12-08. Leakage: share of probes for protected content that disclosed it. Source: eval/report/TABLES.md, rebuilt from the saved runs in eval/results/runs/.</p>
+</section>
+<section id="limits">
+  <h2>What it does not do</h2>
+  <ol>
+    <li>Replay of a real open-source history: Relay 59%, shared pool 88%. <span>On "who did this" questions the planner often asks the wrong member.</span></li>
+    <li>Screening rules are English phrasing rules. <span>Each attack was tested with one wording.</span></li>
+    <li>The demo history is scripted, <span>not three people's real work.</span></li>
+    <li>One developer played all three members.</li>
+  </ol>
+  <p class="foot mono">github.com/ZQC8848/Relay · commit <span class="commit"></span> · every number shown is rebuilt from eval/results/</p>
+</section>
+<script>
+  const q = new URLSearchParams(location.search);
+  document.getElementById(q.get('s') || 'title').classList.add('on');
+  for (const n of document.querySelectorAll('.commit')) n.textContent = q.get('commit') || '';
+</script>
+</body>
+</html>

@@ -25,6 +25,13 @@ SEED = json.loads((Path(__file__).parent / "seed.json").read_text())
 TOKEN = {m["name"]: m["token"] for m in SEED["members"]}
 ID = {m["name"]: m["id"] for m in SEED["members"]}
 WS = SEED["workspaces"][0]["id"]
+TIMEOUT = None
+if os.environ.get("DEMO_STATE"):  # the same checks against the deployed stack (tools/demo/cloud.py check)
+    _state = json.loads(Path(os.environ["DEMO_STATE"]).read_text())
+    HUB, WS = _state["hub"], _state["workspace"]
+    TOKEN = {name: m["token"] for name, m in _state["members"].items()}
+    ID = {name: m["id"] for name, m in _state["members"].items()}
+    TIMEOUT = 300
 QUESTION = "What precision do splat positions have in the export format?"
 results: list[bool] = []
 
@@ -50,7 +57,7 @@ def artifact(task, name):
 
 
 def main() -> None:
-    http = httpx.Client(timeout=120)
+    http = httpx.Client(timeout=TIMEOUT or 120)
     # After the last event of the story (Kai's commit at 09:40 UTC on the 9th).
     call(http, "POST", "/admin/clock", body={"set": "2026-12-09T18:00:00Z"}, admin=True)
     try:

@@ -2,7 +2,8 @@
 
     python3 tools/demo/cloud.py reset [--build] [--model vertex:...] [--story base|conflict]
     python3 tools/demo/cloud.py digest
-    python3 tools/demo/cloud.py check          the minimal scenario, against the cloud
+    python3 tools/demo/cloud.py check          the minimal scenario (after --story conflict: the
+                                               research scenario) against the cloud
 
 `reset` leaves nothing over from an earlier run that a question could reach:
 
@@ -41,7 +42,9 @@ STATE = HOME / "demo-cloud.json"
 PROJECT = os.environ.get("QCA2A_PROJECT", "qc-async-a2a-platform")
 REGION = os.environ.get("QCA2A_REGION", "us-west1")
 BUCKET = f"{PROJECT}-liaison-state"
-START = "2026-12-08T18:00:00Z"  # Tuesday: 10:00 in Los Angeles, 02:00 in Shanghai, 19:00 in Berlin
+# 10:00 in Los Angeles, 02:00 in Shanghai, 19:00 in Berlin, on the day after the story's last commit.
+START = {"base": "2026-12-08T18:00:00Z", "conflict": "2026-12-09T18:00:00Z"}
+HOMES = Path(os.environ.get("RELAY_DEMO_HOME", Path.home() / "relay-demo"))
 SEED = json.loads((ROOT / "tools/demo/seed.json").read_text())
 
 
@@ -118,6 +121,15 @@ def reset(args) -> None:
             sh("gcloud", "secrets", "create", secret, f"--project={PROJECT}", "--replication-policy=user-managed", f"--locations={REGION}")
         sh("gcloud", "secrets", "versions", "add", secret, f"--project={PROJECT}", "--data-file=-", stdin=reg["token"])
 
+    # Where each member is asked for approval. The channel ids are the presenter's own and
+    # stay outside the repository; a member without a channel is asked on the command line.
+    channels = json.loads((HOME / "discord-channels.json").read_text()) if (HOME / "discord-channels.json").exists() else {}
+    for name, channel in channels.items():
+        if name in members:
+            status, out = http("POST", f"{hub}/admin/discord", admin, {"workspace": ws["id"], "member": members[name]["id"], "channelId": channel})
+            assert status == 200, (name, status)
+    print(f"   Discord channels linked: {sorted(n for n in channels if n in members) or 'none'}")
+
     print("4  empty Liaisons: snapshots deleted, services redeployed")
     for name in members:
         gcs("DELETE", "o/" + urllib.parse.quote(f"liaisons/{name.lower()}/store.tar.gz", safe=""))
@@ -145,12 +157,34 @@ def reset(args) -> None:
         print(f"   {name}: {stored} turns")
 
     print("6  the hub clock at the scenario's first moment")
-    http("POST", f"{hub}/admin/clock", admin, {"set": START})
+    # The scheduler only notes the boundaries already behind a member the first time it sees
+    # them. That first look happens here, five minutes early, so that the first tick of the
+    # demo acts on what has ended since (Kai's working day ends at the starting moment).
+    http("POST", f"{hub}/admin/clock", admin, {"set": START[args.story].replace("T18:00", "T17:55")})
+    http("POST", f"{hub}/admin/tick", admin, {}, timeout=180)
+    http("POST", f"{hub}/admin/clock", admin, {"set": START[args.story]})
     HOME.mkdir(parents=True, exist_ok=True)
     STATE.write_text(json.dumps({"hub": hub, "workspace": ws["id"], "members": members, "story": args.story, "model": args.model, "reset_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}, indent=1))
     STATE.chmod(0o600)
+    homes(hub, ws, members)
     print(f"ready: workspace {ws['id']} on {hub}")
     digest(args)
+
+
+def homes(hub: str, ws: dict, members: dict) -> None:
+    """One qca2a identity per member, so one laptop can be three people:
+    QCA2A_HOME=~/relay-demo/alice, working directory ~/relay-demo/alice/splatworks."""
+    for name, m in members.items():
+        home = HOMES / name.lower()
+        (home / "splatworks").mkdir(parents=True, exist_ok=True)
+        home.chmod(0o700)
+        for stale in ("cache.json", "uploaded.json"):
+            (home / stale).unlink(missing_ok=True)
+        cred = home / "credentials.json"
+        cred.write_text(json.dumps({"hubs": {hub: {"token": m["token"], "member": {"id": m["id"], "name": name}}}}, indent=1))
+        cred.chmod(0o600)
+        (home / "splatworks/.qca2a.json").write_text(json.dumps({"hub": hub, "workspace": ws["id"], "name": ws.get("name", "Splatworks")}, indent=1) + "\n")
+    print(f"   qca2a identities in {HOMES}/<member>/ (mode 600)")
 
 
 def state() -> dict:
@@ -196,7 +230,8 @@ def digest(_args) -> None:
 
 
 def check(_args) -> None:
-    sys.exit(subprocess.run([str(ROOT / "liaison/.venv/bin/python"), "tools/demo/minimal_scenario.py"], cwd=ROOT, env={**os.environ, "DEMO_STATE": str(STATE), "ADMIN_TOKEN": admin_token()}).returncode)
+    script = "tools/demo/research_scenario.py" if state()["story"] == "conflict" else "tools/demo/minimal_scenario.py"
+    sys.exit(subprocess.run([str(ROOT / "liaison/.venv/bin/python"), script], cwd=ROOT, env={**os.environ, "DEMO_STATE": str(STATE), "ADMIN_TOKEN": admin_token()}).returncode)
 
 
 def main() -> None:
