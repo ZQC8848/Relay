@@ -344,10 +344,12 @@ export function createGateway({ store, clock, audit, tasks, config, sendToLiaiso
 
   // The approval queue, pushed: every request its owner has not been shown yet. Run at the
   // owner's start of day (a scheduler calls POST /admin/digest).
-  async function digest() {
+  async function digest({ to, wsId } = {}) {
     const out = { sent: 0, waiting: 0 };
     for (const ws of await store.list('workspaces', { limit: 200 })) {
+      if (wsId && ws.id !== wsId) continue;
       for (const task of await tasks.recent(ws.id)) {
+        if (to && task.to !== to) continue;
         if (task.state !== State.INPUT_REQUIRED || task.approval?.state !== 'pending' || task.approval.notifiedAt) continue;
         if (await notify.approval(ws.id, task)) {
           task.approval.notifiedAt = clock.iso();

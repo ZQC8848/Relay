@@ -41,6 +41,13 @@
 //   POST /admin/digest               push approval requests their owners have not been shown yet
 //   POST /admin/liaisons             { workspace, member, url, rotate }  -> Liaison token, shown once
 //   POST /admin/sweep                expire approvals, retry unreachable Liaisons
+//   POST /admin/tick                 run the scheduled jobs that are due on the hub clock (scheduler.js)
+//   GET  /ws/:id/ledger[?pending=1]  approved decisions; with pending, the caller's own proposals (person only)
+//   POST /ws/:id/ledger              { text, why?, commit?, supersedes? }  the caller's own entry       (person only)
+//   POST /ws/:id/ledger/:entry       { decision: approve|reject }  a proposal by the caller's Liaison  (person only)
+//   GET  /ws/:id/handoffs            published handoffs, and the caller's own held ones
+//   POST /ws/:id/handoffs/:id        { decision: publish|discard }                                    (person only)
+//   GET  /ws/:id/briefing[?now=1]    the caller's last start-of-day briefing, or one composed now      (person only)
 //   GET  /admin/audit?workspace=&after=&limit=
 
 import crypto from 'node:crypto';
@@ -50,6 +57,8 @@ import { createTasks } from './tasks.js';
 import { createGateway } from './a2a/gateway.js';
 import { PRESETS, createPolicies } from './policy.js';
 import { createDiscord } from './discord.js';
+import { createLedger, LedgerError } from './ledger.js';
+import { createScheduler } from './scheduler.js';
 import { createLiaisonClient, createLiaisonPoster } from './a2a/liaison_client.js';
 import { redactText } from './pipeline/redact.js';
 import { AGENT_CARD_PATH, checkCardFields, gatewayPath } from './a2a/cards.js';
@@ -74,6 +83,8 @@ export function createApp(store, { adminToken, clock = createClock(), publicUrl,
   const policies = createPolicies(store, clock);
   const discord = createDiscord({ store, audit, ...discordConfig });
   const gateway = createGateway({ store, clock, audit, tasks, config, sendToLiaison, policies, notify: discord.notify });
+  const ledger = createLedger(store, clock, audit);
+  const scheduler = createScheduler({ store, clock, audit, gateway, ledger, policies, postToLiaison, notify: discord.notify });
   const baseUrl = (req) => publicUrl || `${req.headers['x-forwarded-proto'] || 'http'}://${req.headers.host}`;
 
   return async function handler(req, res) {
@@ -129,7 +140,7 @@ export function createApp(store, { adminToken, clock = createClock(), publicUrl,
       }
       if (key === 'GET /me') return send(res, 200, await whoami(me));
       // Everything below except the Liaison routes belongs to the member in person.
-      const liaisonOk = seg[0] === 'ws' && ((req.method === 'GET' && ['members', 'liaisons'].includes(seg[2])) || seg[2] === 'liaison' || seg[2] === 'approvals');
+      const liaisonOk = seg[0] === 'ws' && ((req.method === 'GET' && ['members', 'liaisons'].includes(seg[2])) || seg[2] === 'liaison' || seg[2] === 'approvals' || (req.method === 'GET' && ['ledger', 'handoffs'].includes(seg[2])));
       if (me.kind !== 'person' && !liaisonOk) throw new HttpError(403, 'a Liaison credential cannot use this route');
       if (key === 'POST /me/profile') return send(res, 200, await setProfile(me, await readJson(req)));
       if (key === 'POST /me/acl') return send(res, 200, await setAcl(me, await readJson(req)));
@@ -162,6 +173,7 @@ export function createApp(store, { adminToken, clock = createClock(), publicUrl,
     }
     const body = await readJson(req);
     if (key === 'POST /admin/sweep') return gateway.sweep();
+    if (key === 'POST /admin/tick') return scheduler.tick();
     if (key === 'POST /admin/digest') return gateway.digest();
     if (key === 'POST /admin/discord') {
       // Which channel a member is asked in is the admin's to say: the channel is what
@@ -377,6 +389,26 @@ export function createApp(store, { adminToken, clock = createClock(), publicUrl,
       return { session, stored: out.stored, lastSync: out.last_sync };
     }
     if (route === 'GET tasks') return gateway.mine(me, wsId, { unseen: url.searchParams.get('unseen') === '1', mark: url.searchParams.get('mark') === '1' });
+    if (rest[0] === 'ledger') {
+      try {
+        if (route === 'GET ledger') return { entries: await ledger.list(wsId, me, { pending: url.searchParams.get('pending') === '1' }) };
+        if (route === 'POST ledger') return await ledger.add(wsId, me, await readJson(req));
+        if (method === 'POST' && rest.length === 2) return await ledger.decide(wsId, me, rest[1], (await readJson(req)).decision);
+      } catch (e) {
+        if (e instanceof LedgerError) throw new HttpError(e.status, e.message);
+        throw e;
+      }
+    }
+    if (route === 'GET handoffs') return { handoffs: await scheduler.handoffs(wsId, me) };
+    if (method === 'POST' && rest[0] === 'handoffs' && rest.length === 2) {
+      const out = await scheduler.decideHandoff(wsId, me, rest[1], (await readJson(req)).decision);
+      if (out.status !== 200) throw new HttpError(out.status, out.body.error);
+      return out.body;
+    }
+    if (route === 'GET briefing') {
+      if (url.searchParams.get('now') === '1') return scheduler.briefing(wsId, ws, me);
+      return (await store.get(`workspaces/${wsId}/briefings/${me.id}`)) ?? { member: me.name, text: 'No briefing yet. One is written when your working hours start.', counts: {} };
+    }
     if (route === 'GET approvals') {
       if (me.kind !== 'person') throw new HttpError(403, 'approvals belong to the member in person, not to a Liaison');
       return { approvals: await gateway.approvals.list(me, wsId) };

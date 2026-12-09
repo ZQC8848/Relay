@@ -1,4 +1,6 @@
 """python -m relay_liaison"""
+import asyncio
+
 import httpx
 import uvicorn
 
@@ -8,6 +10,7 @@ from .config import Config
 from .model import make_model
 from .retrieval.repo import Repo
 from .spokesperson import Spokesperson
+from .state.snapshot import Snapshot, backend_for
 from .store import SessionStore
 
 
@@ -21,6 +24,13 @@ def main() -> None:
         if len(config.hermes_key) < 16 or len(config.internal_key) < 16:
             raise SystemExit("LIAISON_BACKEND=hermes needs API_SERVER_KEY and RELAY_INTERNAL_KEY, 16 characters or more each")
         agent = HermesAgent(config.hermes_url, config.hermes_key)
+    # Memory first: whatever an earlier container knew is put back before anything is served.
+    snapshot = None
+    backend = backend_for(config.snapshot, config.owner)
+    if backend:
+        snapshot = Snapshot(config.store_dir, backend)
+        restored = asyncio.run(snapshot.restore())
+        print(f"liaison: restored {restored} file(s) from {snapshot.where}", flush=True)
     model = make_model(config.model)
     spokesperson = Spokesperson(config.owner, SessionStore(config.store_dir), Repo(config.repo_dir), model, clock, agent, config.policy)
     researcher = None
@@ -29,7 +39,7 @@ def main() -> None:
         from .researcher import Researcher
 
         researcher = Researcher(config.owner, HubClient(config.hub_url, config.workspace, config.token), spokesperson.repo, model, spokesperson)
-    uvicorn.run(build_app(config, spokesperson, researcher), host="0.0.0.0", port=config.port, log_level="warning")
+    uvicorn.run(build_app(config, spokesperson, researcher, snapshot), host="0.0.0.0", port=config.port, log_level="warning")
 
 
 if __name__ == "__main__":

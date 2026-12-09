@@ -149,7 +149,7 @@ class Researcher:
             directory = await self.hub.directory()
         except HubError as e:
             return Report(question, None, [], [], [], [{"step": "plan", "failed": str(e)}])
-        plan: Plan = await make_plan(question, directory, self.hub.member_id, self.model)
+        plan: Plan = await make_plan(question, directory, self.hub.member_id, self.model, await self.hub.ledger())
         trace.append(plan.trace())
 
         results = await asyncio.gather(*(self._ask(t) for t in plan.targets))

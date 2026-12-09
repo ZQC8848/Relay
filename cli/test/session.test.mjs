@@ -230,3 +230,19 @@ test('ask "question", tasks, SessionStart: your own Liaison, and answers that ar
   assert.equal(await start(), '');
   assert.match(await h.as('m_alice', ['task', id]), /transcript \(grant\)\n\[task .* to Bo: completed\]/);
 });
+
+test('ledger, briefing: write, supersede and read the team\'s decisions from the command line', async (t) => {
+  const h = await setup(t);
+  assert.match(await h.as('m_alice', ['ledger']), /The ledger is empty/);
+  const added = await h.as('m_bo', ['ledger', 'add', 'Tiles are cached in Redis with a 15 minute TTL.', '--why', 'tiles exceed the Memcached item limit', '--commit', 'b711803']);
+  const id = /Recorded (d_[0-9a-f]+)/.exec(added)[1];
+  await h.as('m_alice', ['ledger', 'add', 'Tiles are cached in Valkey.', '--supersedes', id]);
+  const listed = await h.as('m_alice', ['ledger']);
+  assert.match(listed, new RegExp(`${id}  \\d{4}-\\d\\d-\\d\\d  Bo: Tiles are cached in Redis with a 15 minute TTL\\.\\n      why: tiles exceed the Memcached item limit\\n      commit b711803, SUPERSEDED by d_`));
+  assert.match(listed, new RegExp(`Alice: Tiles are cached in Valkey\\.\\n      supersedes ${id}`));
+  assert.match(await h.as('m_bo', ['ledger', '--pending']), /proposed nothing/);
+  await assert.rejects(h.as('m_bo', ['ledger', 'approve', 'd_nope']), /no such proposal of yours/);
+  assert.match(await h.as('m_bo', ['briefing']), /No briefing yet/);
+  assert.match(await h.as('m_bo', ['briefing', '--now']), /Briefing for Bo, Team: nothing is waiting for you\.\n\[written /);
+  assert.match(await h.as('m_bo', ['handoffs']), /No handoffs yet/);
+});

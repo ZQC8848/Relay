@@ -33,9 +33,13 @@ class StandInHub:
         self.presets = presets or {}
         self.tamper = tamper or {}
         self.asked: list[tuple[str, str]] = []
+        self.entries: list[dict] = []
 
     async def directory(self) -> list[dict]:
         return [{"member": IDS[name], "name": name, "skills": skills(name, s.store, s.repo)} for name, s in sorted(self.people.items())]
+
+    async def ledger(self) -> list[dict]:
+        return self.entries
 
     async def ask(self, member_id: str, text: str) -> dict:
         name = next(n for n, i in IDS.items() if i == member_id)

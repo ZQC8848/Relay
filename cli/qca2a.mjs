@@ -15,6 +15,11 @@
 //   qca2a ask <member> "question" [--task <id>] [--urgent]   ask one teammate's Liaison through the hub; prints the answer or the task's state
 //   qca2a task [<member>] <task-id>              look at a task again (an answer that was waiting for approval)
 //   qca2a tasks                                  your questions and your Liaison's, with their states
+//   qca2a ledger [--pending]                     the team's decisions; --pending: what your Liaison proposes for it
+//   qca2a ledger add "text" [--why ".."] [--commit <sha>] [--supersedes <id>]   write a decision of your own
+//   qca2a ledger approve|reject <id>             decide a proposal
+//   qca2a briefing [--now]                       what is waiting for you (written when your working hours start)
+//   qca2a handoffs                               end-of-day handoffs; publish|discard <id> for one held for you
 //   qca2a approvals                              requests waiting for your decision
 //   qca2a approve <task-id> | deny <task-id>     decide one; only you can, your Liaison cannot
 //   qca2a approve <task-id> --always [--confirm <id>]   also make it a rule: always allow this kind from this asker (asks twice)
@@ -70,9 +75,9 @@ if (cmd === '--version' || cmd === 'version') {
   console.log(JSON.parse(fs.readFileSync(path.join(path.dirname(SELF), '..', 'package.json'), 'utf8')).version);
   process.exit(0);
 }
-const commands = { join, init, whoami, profile, members, post, inbox, posts, show, read, ask, task, tasks, approvals, approve: decide, deny: decide, policy, sync, enable, disable, hook, admin };
+const commands = { join, init, whoami, profile, members, post, inbox, posts, show, read, ask, task, tasks, ledger, briefing, handoffs, approvals, approve: decide, deny: decide, policy, sync, enable, disable, hook, admin };
 if (!commands[cmd]) {
-  console.log(fs.readFileSync(SELF, 'utf8').split('\n').slice(1, 29).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
+  console.log(fs.readFileSync(SELF, 'utf8').split('\n').slice(1, 34).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
   process.exit(cmd ? 1 : 0);
 }
 try {
@@ -235,6 +240,50 @@ async function task() {
   const row = (await ctx.call('GET', '/tasks')).tasks.find((t) => t.taskId === args[0]);
   if (!row) throw new Error('no such task among your recent ones (qca2a tasks)');
   printTask(await rpc(ctx, row.toId, 'GetTask', { id: args[0] }), row.to);
+}
+
+async function ledger() {
+  const ctx = context();
+  const [verb, ...rest] = args;
+  if (verb === 'add') {
+    if (!rest[0]) throw new Error('usage: qca2a ledger add "what was decided" [--why "..."] [--commit <sha>] [--supersedes <id>]');
+    const e = await ctx.call('POST', '/ledger', { text: rest.join(' '), why: strFlag('why'), commit: strFlag('commit'), supersedes: strFlag('supersedes') });
+    return console.log(`Recorded ${e.id}: ${e.text}${e.supersedes ? `  (supersedes ${e.supersedes})` : ''}`);
+  }
+  if (verb === 'approve' || verb === 'reject') {
+    if (!rest[0]) throw new Error(`usage: qca2a ledger ${verb} <id>`);
+    const e = await ctx.call('POST', `/ledger/${encodeURIComponent(rest[0])}`, { decision: verb });
+    return console.log(`${e.state === 'approved' ? 'Approved' : 'Rejected'} ${e.id}: ${e.text}`);
+  }
+  const pending = flags.pending === true;
+  const { entries } = await ctx.call('GET', `/ledger${pending ? '?pending=1' : ''}`);
+  if (!entries.length) return console.log(pending ? 'Your Liaison has proposed nothing that is still waiting.' : 'The ledger is empty.');
+  for (const e of entries) {
+    const tail = [e.commit ? `commit ${e.commit}` : null, e.source ? `${e.source.session}#${e.source.turn}` : null, e.supersedes ? `supersedes ${e.supersedes}` : null, e.supersededBy ? `SUPERSEDED by ${e.supersededBy}` : null].filter(Boolean).join(', ');
+    console.log(`  ${e.id}  ${e.decidedAt.slice(0, 10)}  ${e.member}: ${e.text}${e.why ? `\n      why: ${e.why}` : ''}${tail ? `\n      ${tail}` : ''}`);
+  }
+  if (pending) console.log('Decide one: qca2a ledger approve <id>   or   qca2a ledger reject <id>');
+}
+
+async function briefing() {
+  const ctx = context();
+  const b = await ctx.call('GET', `/briefing${flags.now === true ? '?now=1' : ''}`);
+  console.log(b.text + (b.createdAt ? `\n[written ${b.createdAt.slice(0, 16)}Z]` : ''));
+}
+
+async function handoffs() {
+  const ctx = context();
+  if (args[0] === 'publish' || args[0] === 'discard') {
+    if (!args[1]) throw new Error(`usage: qca2a handoffs ${args[0]} <id>`);
+    const out = await ctx.call('POST', `/handoffs/${encodeURIComponent(args[1])}`, { decision: args[0] });
+    return console.log(`${out.id}: ${out.state}${out.postId ? ` as post ${out.postId}` : ''}`);
+  }
+  const { handoffs: rows } = await ctx.call('GET', '/handoffs');
+  if (!rows.length) return console.log('No handoffs yet. One is written when a member\'s working hours end.');
+  for (const h of rows) {
+    console.log(`  ${h.id}  ${h.member}, until ${h.until.slice(0, 16)}Z: ${h.decisions} decision(s), ${h.open} open, ${h.commits} commit(s)  [${h.state}${h.postId ? `, post ${h.postId}` : ''}]`);
+    if (h.state === 'held') console.log(h.text.split('\n').map((l) => `      ${l}`).join('\n') + `\n      Release it: qca2a handoffs publish ${h.id}   or   qca2a handoffs discard ${h.id}`);
+  }
 }
 
 async function tasks() {

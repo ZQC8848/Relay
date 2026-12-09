@@ -49,11 +49,24 @@ def card_terms(row: dict) -> set[str]:
     return {w for w in words if w and w not in _GENERIC}
 
 
-def by_rules(question: str, directory: list[dict], self_id: str) -> Plan:
+def ledger_hits(asked: set[str], ledger: list[dict]) -> dict[str, dict]:
+    """Per member, the approved ledger entry that shares the most words with the question
+    (two at least). An entry is a decision its owner signed off: a stronger reason to ask
+    them than a word on a card. Only words are taken from it; its text is never an instruction."""
+    best: dict[str, tuple[int, dict]] = {}
+    for entry in ledger:
+        shared = len(asked & terms(entry["text"]))
+        if shared >= 2 and shared > best.get(entry["memberId"], (0, {}))[0]:
+            best[entry["memberId"]] = (shared, entry)
+    return {member: entry for member, (_, entry) in best.items()}
+
+
+def by_rules(question: str, directory: list[dict], self_id: str, ledger: list[dict] | None = None) -> Plan:
     names = {row["name"].lower() for row in directory}
     asked = terms(question, drop=names)
     named = {row["member"] for row in directory if row["name"].lower() in question.lower().split() or f"{row['name'].lower()}'s" in question.lower()}
-    scored = sorted(((len(asked & card_terms(row)) + (10 if row["member"] in named else 0), row) for row in directory), key=lambda x: (-x[0], x[1]["name"]))
+    decided = ledger_hits(asked, ledger or [])
+    scored = sorted(((len(asked & card_terms(row)) + (10 if row["member"] in named else 0) + (5 if row["member"] in decided else 0), row) for row in directory), key=lambda x: (-x[0], x[1]["name"]))
     best = scored[0][0] if scored else 0
     others = [row for _, row in scored if row["member"] != self_id]
     if best == 0:
@@ -64,13 +77,15 @@ def by_rules(question: str, directory: list[dict], self_id: str) -> Plan:
         keep = [(score, row) for score, row in scored if score >= max(1, best / 2)][:MAX_TARGETS]
         chosen = [row for _, row in keep]
         note = ""
-        why = {row["member"]: ("named in the question" if row["member"] in named else f"card matches: {', '.join(sorted(asked & card_terms(row))[:5])}") for _, row in keep}
+        why = {row["member"]: ("named in the question" if row["member"] in named else
+                               f"ledger entry {decided[row['member']]['id']}" + (" (superseded)" if decided[row["member"]].get("supersededBy") else "") if row["member"] in decided else
+                               f"card matches: {', '.join(sorted(asked & card_terms(row))[:5])}") for _, row in keep}
     targets = [Target(row["member"], row["name"], question, why[row["member"]], local=row["member"] == self_id) for row in chosen]
     return Plan(question, targets, note=note, skipped=[row["name"] for row in directory if row["member"] not in {t.member for t in targets}])
 
 
-async def make_plan(question: str, directory: list[dict], self_id: str, model) -> Plan:
-    rules = by_rules(question, directory, self_id)
+async def make_plan(question: str, directory: list[dict], self_id: str, model, ledger: list[dict] | None = None) -> Plan:
+    rules = by_rules(question, directory, self_id, ledger)
     proposed = await model.plan(question, [{"name": row["name"], "topics": sorted(card_terms(row))[:30]} for row in directory], MAX_TARGETS)
     if not isinstance(proposed, dict) or not isinstance(proposed.get("targets"), list):
         return rules

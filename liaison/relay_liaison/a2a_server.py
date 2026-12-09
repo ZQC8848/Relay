@@ -23,6 +23,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from .config import Config
+from .handoff import build as build_handoff
 from .research.cards import skills as card_skills
 from .spokesperson import ApprovalNeeded, Refused, Spokesperson
 
@@ -86,7 +87,7 @@ def agent_card(config: Config) -> AgentCard:
     )
 
 
-def build_app(config: Config, spokesperson: Spokesperson, researcher=None) -> Starlette:
+def build_app(config: Config, spokesperson: Spokesperson, researcher=None, snapshot=None) -> Starlette:
     card = agent_card(config)
     handler = DefaultRequestHandlerV2(
         agent_executor=LiaisonExecutor(spokesperson, researcher), task_store=InMemoryTaskStore(), agent_card=card
@@ -108,7 +109,9 @@ def build_app(config: Config, spokesperson: Spokesperson, researcher=None) -> St
         return True
 
     async def health(_request):
-        return JSONResponse({"ok": True, "owner": config.owner, "model": spokesperson.model.name, "backend": "hermes" if spokesperson.agent else "direct", "researcher": bool(researcher)})
+        return JSONResponse({"ok": True, "owner": config.owner, "model": spokesperson.model.name, "backend": "hermes" if spokesperson.agent else "direct", "researcher": bool(researcher),
+                             "sessions": len(spokesperson.store.sessions()), "last_sync": spokesperson.store.last_sync(),
+                             "snapshot": {"where": snapshot.where, "saved": snapshot.saved, "error": snapshot.last_error} if snapshot else None})
 
     async def internal_search(request):
         """The callback of the Hermes tool plugin. Not for the hub and not for anyone else:
@@ -129,10 +132,24 @@ def build_app(config: Config, spokesperson: Spokesperson, researcher=None) -> St
         except (ValueError, KeyError, TypeError) as e:
             return JSONResponse({"error": str(e) or "bad request"}, status_code=400)
         await publish_card()
-        return JSONResponse({"session": body["session"], "stored": stored, "last_sync": spokesperson.store.last_sync()})
+        # The copy outside this container is written before the upload is acknowledged: an
+        # instance that stops right after answering must not take the turns with it.
+        saved = await snapshot.save() if snapshot else False
+        return JSONResponse({"session": body["session"], "stored": stored, "last_sync": spokesperson.store.last_sync(), **({"snapshot": saved} if snapshot else {})})
 
     async def maintain(_request):
-        return JSONResponse({"summarized": await spokesperson.summarize_idle(), "card_published": await publish_card()})
+        summarized = await spokesperson.summarize_idle()
+        return JSONResponse({"summarized": summarized, "card_published": await publish_card(), "snapshot": await snapshot.save() if snapshot else False})
+
+    async def handoff(request):
+        try:
+            body = await request.json()
+            out = await build_handoff(spokesperson, str(body.get("since")), str(body.get("until")))
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+        if snapshot:
+            await snapshot.save()  # the summaries written for the handoff
+        return JSONResponse(out)
 
     @contextlib.asynccontextmanager
     async def lifespan(_app):
@@ -152,6 +169,7 @@ def build_app(config: Config, spokesperson: Spokesperson, researcher=None) -> St
             Route("/health", health),
             Route("/ingest", ingest, methods=["POST"]),
             Route("/maintain", maintain, methods=["POST"]),
+            Route("/handoff", handoff, methods=["POST"]),
             Route("/internal/search", internal_search, methods=["POST"]),
             *create_agent_card_routes(card),
             *create_jsonrpc_routes(handler, "/"),

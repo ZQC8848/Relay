@@ -11,7 +11,7 @@ CSCI 599 (Agentic AI, Fall 2026) final capstone. Individual project.
 
 ## Status
 
-Researcher stage (P5). What runs today:
+Memory and scheduling stage (P6). What runs today:
 
 - the hub from M1 (workspaces, members, broadcasts) plus a clock that tests and demos can
   move, and scheduled presence per member time zone;
@@ -41,9 +41,14 @@ Researcher stage (P5). What runs today:
   to ask from the team's Agent Cards, asks them through the hub, screens and checks what
   comes back, and when git shows that one answer was overtaken by somebody else's later
   change it asks once more and reports the newest conclusion with the reason. Answers that
-  arrive later (after an approval) are shown at the start of the member's next session.
+  arrive later (after an approval) are shown at the start of the member's next session;
+- long-term memory: a team decision ledger at the hub that only a member in person can add
+  to (their Liaison proposes, they approve), and each Liaison's store copied to Cloud
+  Storage after every change and restored when a new instance starts;
+- scheduled jobs on the hub clock, in each member's own time zone: a handoff when their
+  working hours end, a briefing when they start, an hourly sweep.
 
-Not built yet: long-term memory and scheduled jobs, the full
+Not built yet: the full
 evaluation harness, cloud deployment. Discord approvals have been run with a real bot against the hub on Cloud Run;
 a click from the wrong channel is tested with signed, constructed clicks only. The full design is in [docs/design.html](docs/design.html) (open it in a
 browser).
@@ -63,6 +68,8 @@ docker compose down
 
 DEMO_STORY=conflict tools/demo/up-local.sh &        # the same team plus a day on which Kai overturns Bo
 liaison/.venv/bin/python tools/demo/research_scenario.py   # plan, dispatch, conflict, follow-up, revise
+
+liaison/.venv/bin/python tools/demo/memory_scenario.py     # starts its own hub and Liaison: snapshot, restart, handoff, ledger, briefing
 
 liaison/.venv/bin/python eval/run_gold.py           # ten questions with known answers, mock model
 VERTEX_PROJECT=<project> liaison/.venv/bin/python eval/run_gold.py --model vertex:deepseek-ai/deepseek-v4.1-flash-maas
@@ -90,6 +97,22 @@ How a contradiction is found, and what the rule misses, is in
 [.ai/decisions/researcher-by-git.md](.ai/decisions/researcher-by-git.md). The scenario above
 is one constructed story that the rule was written for; it shows the path works, not how
 often it would be right.
+
+### Memory and scheduled jobs
+
+```sh
+qca2a ledger                         # the team's decisions
+qca2a ledger --pending               # what your Liaison proposes; approve or reject each
+qca2a ledger add "Export positions are float32." --why "16 bit cracks at seams" --supersedes d_ab12
+qca2a briefing                       # what is waiting for you, written when your hours start
+qca2a handoffs                       # end-of-day handoffs; one held for you can be published or discarded
+```
+
+`POST /admin/tick` runs whatever is due on the hub clock; `deploy/schedule.sh` creates the
+Cloud Scheduler job that calls it every five minutes. A Liaison started with
+`LIAISON_SNAPSHOT=gs://<bucket>/<prefix>` (or `file:///<dir>`) keeps its store across
+restarts; `deploy/deploy-liaison.sh` sets it. Why it is built this way:
+[.ai/decisions/memory-and-schedule-at-the-hub.md](.ai/decisions/memory-and-schedule-at-the-hub.md).
 
 ### Disclosure policy
 

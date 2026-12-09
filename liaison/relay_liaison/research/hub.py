@@ -33,6 +33,15 @@ class HubClient:
             raise HubError(f"the hub answered HTTP {r.status_code} for the Liaison directory")
         return [row for row in r.json().get("liaisons", []) if isinstance(row, dict) and isinstance(row.get("member"), str) and isinstance(row.get("name"), str)]
 
+    async def ledger(self) -> list[dict]:
+        """The team's approved decisions. Used to choose whom to ask; an unreachable ledger is an empty one."""
+        try:
+            r = await self._http.get(f"{self._base}/ws/{self.workspace}/ledger", headers=self._headers, timeout=10)
+            rows = r.json().get("entries", []) if r.status_code == 200 else []
+        except (httpx.HTTPError, ValueError):
+            return []
+        return [e for e in rows if isinstance(e, dict) and isinstance(e.get("memberId"), str) and isinstance(e.get("text"), str)][:200]
+
     async def publish_card(self, fields: dict) -> None:
         r = await self._http.put(f"{self._base}/ws/{self.workspace}/liaison/card", headers=self._headers, content=json.dumps(fields), timeout=10)
         if r.status_code != 200:

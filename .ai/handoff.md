@@ -23,6 +23,21 @@ answers that finished while the member was away. Verified by `liaison/tests/test
 local stack: 12/12 with the mock model and with DeepSeek on Vertex (results in
 `eval/results/research_conflict.*.json`).
 
+P6 (memory, scheduled jobs) is on `p6/memory`, branched from `p5/researcher`. Delivered:
+`hub/src/ledger.js` (proposals from a Liaison, approved only by the owner in person;
+superseding keeps the old entry), `hub/src/scheduler.js` (`POST /admin/tick`: handoff at
+the end of a member's hours, briefing at the start, hourly sweep, all on the hub clock),
+`liaison/relay_liaison/handoff.py` (`POST /handoff`: the day's decisions with a status from
+git), `state/snapshot.py` (store to Cloud Storage or a directory, restored at start), CLI
+`ledger`, `briefing`, `handoffs`. The planner reads the ledger. Verified by
+`tools/demo/memory_scenario.py` (15/15, starts its own processes) and on Cloud Run on
+2026-12-08: Bo's sessions uploaded to `liaison-bo`, snapshot object written to
+`gs://qc-async-a2a-platform-liaison-state/liaisons/bo/store.tar.gz`, new revisions of
+`liaison-bo` and `hub` rolled out, the same question returned a byte-identical answer
+(log line "restored 4 file(s)"), and a ledger entry was still there. The cloud hub has no
+movable clock, so the handoff on a moved clock is verified locally only; one manual tick in
+the cloud returned without doing anything, as a first tick should.
+
 P3 delivered, end to end: a Claude Code Stop hook (`cli/qca2a.mjs`, `cli/session.mjs`)
 normalizes the new turns of a transcript, removes secrets on the member's machine (exact
 `.env` values, known key formats) and uploads them; the hub (`POST /ws/:id/sessions`)
@@ -85,7 +100,7 @@ GitHub for any branch.
 
 ## Next step
 
-P6 (long-term memory and scheduled jobs). The bot token was pasted into a chat on 2026-12-08: reset it in the
+P7 (guardrails and the attack set). The bot token was pasted into a chat on 2026-12-08: reset it in the
 developer portal and add a new secret version before anything that matters depends on it.
 
 ## In flight / undecided
@@ -93,8 +108,13 @@ developer portal and add a new secret version before anything that matters depen
 - Discord setup is one account, one bot, three private channels (decided 2026-12-08). The
   channel identifies the member. A non-owner click is tested with a constructed interaction,
   not a second human account; say so in the report. The owner still has to create the bot.
-- Nothing calls `POST /admin/digest` on a schedule yet (same as the sweep). The design puts
-  the approval queue in the morning briefing, which is P6; the digest is the hub half of it.
+- `deploy/schedule.sh` (Cloud Scheduler calling `/admin/tick`) is written and has not been
+  run: once it is, the linked Discord channels get a briefing every morning. Until then the
+  sweep, handoffs and briefings in the cloud happen only when someone calls the tick.
+- The cloud workspace now holds test data from the P6 check: Bo's three demo sessions in
+  `liaison-bo`, and one ledger entry by Bo (`d_fe1fe3c275b5`).
+- `gcloud storage` crashes on this machine (Python ssl); the deploy script talks to Cloud
+  Storage over REST for that reason.
 - Card skills are now the owner's areas (directories and topic words), published by the
   Liaison. The design said answerable scopes; areas are what the planner needs.
 - The Researcher runs only where a Liaison has a clone of the repository and a hub
@@ -112,8 +132,6 @@ developer portal and add a new secret version before anything that matters depen
   being asked about a side remark in a longer claim; the `supports` question now asks about
   the question, and Hermes is told to answer only what was asked. Adjusted after seeing
   results, like the earlier fix.
-- Nothing calls `POST /admin/sweep` on a schedule yet; Cloud Scheduler does at deployment.
-  Until then approvals expire only when someone tries to decide them or the sweep is run by hand.
 - With a real model the claim sentence can describe the state before a reversal ("training
   uses SH degree 3") while the label says reversed. The rendered answer appends what undid
   it; the sentence itself is not rewritten. A revise-after-verify step would fix it.

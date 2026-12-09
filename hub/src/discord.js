@@ -65,6 +65,10 @@ export function createDiscord({ store, audit, botToken, publicKey, fetchImpl = f
     async approval(wsId, task) {
       return Boolean(await post(wsId, task.to, { content: askText(task), components: decideButtons(wsId, task) }, 'approval request'));
     },
+    // The start-of-day summary, to the member's own channel.
+    async briefing(wsId, memberId, text) {
+      return Boolean(await post(wsId, memberId, { content: text.slice(0, 1900) }, 'briefing'));
+    },
     // Tells the asker how a held question ended.
     async asker(wsId, task, text) {
       return Boolean(await post(wsId, task.from, { content: text }, 'asker notice'));

@@ -19,6 +19,7 @@ class Config:
     internal_key: str = ""  # shared with the Hermes tool plugin, for its callback into this process
     token: str = ""  # this Liaison's own hub credential (qcl...). With `workspace`, it turns the Researcher on
     workspace: str = ""
+    snapshot: str = ""  # gs://<bucket>/<prefix> or file:///<dir>: where the store is copied so it survives the container
     port: int = 8080
 
     @classmethod
@@ -38,5 +39,6 @@ class Config:
             internal_key=os.environ.get("RELAY_INTERNAL_KEY", ""),
             token=os.environ.get("LIAISON_TOKEN", ""),
             workspace=os.environ.get("LIAISON_WORKSPACE", ""),
+            snapshot=os.environ.get("LIAISON_SNAPSHOT", ""),
             port=port,
         )
