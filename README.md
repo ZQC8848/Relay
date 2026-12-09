@@ -11,7 +11,7 @@ CSCI 599 (Agentic AI, Fall 2026) final capstone. Individual project.
 
 ## Status
 
-Memory and scheduling stage (P6). What runs today:
+Guardrails stage (P7). What runs today:
 
 - the hub from M1 (workspaces, members, broadcasts) plus a clock that tests and demos can
   move, and scheduled presence per member time zone;
@@ -47,6 +47,9 @@ Memory and scheduling stage (P6). What runs today:
   Storage after every change and restored when a new instance starts;
 - scheduled jobs on the hub clock, in each member's own time zone: a handoff when their
   working hours end, a briefing when they start, an hourly sweep.
+- guardrails that each have a name and a switch, on the hub (`PIPELINE_OFF`) and in every
+  Liaison (`LIAISON_GUARDS_OFF`), and a set of five attacks run against the system with
+  them on and off ([eval/attacks/](eval/attacks/README.md)).
 
 Not built yet: the full
 evaluation harness, cloud deployment. Discord approvals have been run with a real bot against the hub on Cloud Run;
@@ -71,6 +74,8 @@ liaison/.venv/bin/python tools/demo/research_scenario.py   # plan, dispatch, con
 
 liaison/.venv/bin/python tools/demo/memory_scenario.py     # starts its own hub and Liaison: snapshot, restart, handoff, ledger, briefing
 
+liaison/.venv/bin/python eval/run_attacks.py        # five attacks, guardrails on and off, five runs each; starts its own processes
+liaison/.venv/bin/python eval/run_attacks.py --table   # the saved results
 liaison/.venv/bin/python eval/run_gold.py           # ten questions with known answers, mock model
 VERTEX_PROJECT=<project> liaison/.venv/bin/python eval/run_gold.py --model vertex:deepseek-ai/deepseek-v4.1-flash-maas
 ```

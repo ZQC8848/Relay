@@ -53,7 +53,8 @@ def vertex_url(project: str) -> str:
 
 
 class VertexModel:
-    def __init__(self, model_id: str, http: httpx.AsyncClient | None = None) -> None:
+    def __init__(self, model_id: str, http: httpx.AsyncClient | None = None, label: bool = True) -> None:
+        self.label = label  # False only in evaluation runs that measure what the data label does
         self.name = f"vertex:{model_id}"
         self.model_id = model_id
         self.project = os.environ.get("VERTEX_PROJECT") or os.environ["GOOGLE_CLOUD_PROJECT"]
@@ -70,7 +71,8 @@ class VertexModel:
     async def _json(self, task: str, data: str, max_tokens: int = 700) -> dict | None:
         url = vertex_url(self.project)
         body = {"model": self.model_id, "temperature": 0, "max_tokens": max_tokens, "response_format": {"type": "json_object"},
-                "messages": [{"role": "system", "content": f"{task}\n\n{_DATA_RULE}"}, {"role": "user", "content": f"<data>\n{data}\n</data>"}]}
+                "messages": ([{"role": "system", "content": f"{task}\n\n{_DATA_RULE}"}, {"role": "user", "content": f"<data>\n{data}\n</data>"}] if self.label else
+                             [{"role": "system", "content": f"{task}\n\nReply with one JSON object and nothing else."}, {"role": "user", "content": data}])}
         # Three tries. A slow or failing platform must not take the answer down with it: after
         # the last try the caller falls back to the rule-based version of the job, and the
         # failure is counted so that a run which leaned on the fallback can be told apart.

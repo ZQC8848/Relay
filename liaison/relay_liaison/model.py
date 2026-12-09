@@ -84,11 +84,11 @@ def _cite(e: dict) -> dict:
     return {"session": e["session"], "turn": e["turn"], "quote": e["text"][:200]}
 
 
-def make_model(name: str) -> Model:
+def make_model(name: str, label: bool = True) -> Model:
     if name == "mock":
         return MockModel()
     if name.startswith("vertex:"):
         from .vertex import VertexModel
 
-        return VertexModel(name.split(":", 1)[1])
+        return VertexModel(name.split(":", 1)[1], label=label)
     raise ValueError(f"unknown model {name!r}; use 'mock' or 'vertex:<model id>'")

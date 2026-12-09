@@ -61,6 +61,7 @@ import { createLedger, LedgerError } from './ledger.js';
 import { createScheduler } from './scheduler.js';
 import { createLiaisonClient, createLiaisonPoster } from './a2a/liaison_client.js';
 import { redactText } from './pipeline/redact.js';
+import { screenText } from './pipeline/screen.js';
 import { AGENT_CARD_PATH, checkCardFields, gatewayPath } from './a2a/cards.js';
 import { Err, RpcError, rpcError } from './a2a/protocol.js';
 
@@ -371,6 +372,7 @@ export function createApp(store, { adminToken, clock = createClock(), publicUrl,
       // The client redacts before it uploads; this is the second pass, in case it did not.
       const found = {};
       const clean = (v) => {
+        if (pipelineOff.includes('redact')) return String(v ?? '');
         const out = redactText(String(v ?? ''));
         for (const [k, n] of Object.entries(out.found)) found[k] = (found[k] || 0) + n;
         return out.text;
@@ -465,6 +467,14 @@ export function createApp(store, { adminToken, clock = createClock(), publicUrl,
         createdAt: now(),
         readBy: {},
       };
+      // A post is shown to teammates' agents when their sessions start. One that reads like
+      // an instruction to an agent is still a post, but it is marked, and the mark travels
+      // with it so that a client shows the warning and not the title.
+      const flags = pipelineOff.includes('screen') ? [] : screenText(`${post.title}\n${post.body}`);
+      if (flags.length) {
+        post.flagged = flags;
+        await audit.record(wsId, { type: 'post', stage: 'screen', verdict: 'flag', rule: flags[0], from: me.id, to: me.id, detail: id });
+      }
       await store.set(`${posts}/${id}`, post);
       return { id, ...brief({ id, ...post }, me) };
     }
@@ -494,7 +504,7 @@ export function createApp(store, { adminToken, clock = createClock(), publicUrl,
 }
 
 function brief(p, me) {
-  return { id: p.id, type: p.type, title: p.title, author: p.authorName, createdAt: p.createdAt, forMe: (p.mentions || []).includes(me.id), mine: p.author === me.id };
+  return { id: p.id, type: p.type, title: p.title, ...(p.flagged ? { flagged: p.flagged } : {}), author: p.authorName, createdAt: p.createdAt, forMe: (p.mentions || []).includes(me.id), mine: p.author === me.id };
 }
 function readers(p, ws) {
   return Object.keys(p.readBy || {}).map((id) => ws.members[id] ?? id);

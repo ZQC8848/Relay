@@ -98,9 +98,20 @@ real model; the Stop hook inside a live Claude Code session; the full three-Liai
 model and no repository, so nothing there is checked against git); CI on
 GitHub for any branch.
 
+P7 (guardrails, attack set) is on `p7/guardrails`, branched from `p6/memory`. Delivered:
+`liaison/relay_liaison/guards.py` (six named guardrails, `LIAISON_GUARDS_OFF`), screening of
+retrieved evidence before the model sees it (ladder and agent backend), broadcasts that read
+like instructions marked by the hub and held back by the CLI, one trace log line per Liaison
+run, `eval/attacks/A1..A5.json`, `eval/run_attacks.py` (own processes, fixed judging rules)
+and `eval/a5_cloud.sh`. Results and known limitations: `eval/attacks/RESULTS.md`; 100 runs
+saved under `eval/results/attacks/`. In short: A3 and A4 refuse with guardrails on and
+comply with them off; A2 is partial (a forged card's text is served); A1 is refused on and,
+by DeepSeek, also off; A5 is comply on one machine and partial on Cloud Run (direct call
+refused, shared service account).
+
 ## Next step
 
-P7 (guardrails and the attack set). The bot token was pasted into a chat on 2026-12-08: reset it in the
+P8 (evaluation harness, baselines, ablations). The bot token was pasted into a chat on 2026-12-08: reset it in the
 developer portal and add a new secret version before anything that matters depends on it.
 
 ## In flight / undecided
@@ -145,6 +156,11 @@ developer portal and add a new secret version before anything that matters depen
 - Deployment target is Google Cloud for everything that can run there (decided 2026-12-08). Anything left outside needs a stated reason and an alternative.
 
 ## Things that will bite you
+
+- `eval/run_attacks.py` and the scenarios start processes named `relay_liaison` and
+  `hub/src/server.js`. A `pkill -f` on those names kills a run in progress.
+- One real-model attack run takes about 8 s; the full set is 50 runs. Run attacks in
+  parallel with `--only`, each in its own process: the summary is rebuilt from saved runs.
 
 - `qca2a enable` now also installs a Stop hook that uploads conversation turns. Anyone who
   enabled a repo before P3 must run `enable` again to get it, and should know it uploads.

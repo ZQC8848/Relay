@@ -48,6 +48,9 @@ class LiaisonExecutor(AgentExecutor):
             await updater.complete()
             return
         answer = await self.spokesperson.answer(context.get_user_input(), relay.get("decision"), relay.get("policy"))
+        # One log line per run: the steps taken, by reference. It stays on this instance's log;
+        # an asker gets the answer, not how it was reached.
+        print(json.dumps({"relay_trace": {"owner": self.spokesperson.owner, "task": relay.get("taskId"), "result": type(answer).__name__, "trace": answer.trace}}, ensure_ascii=False), flush=True)
         if isinstance(answer, Refused):
             # Rejected, not failed: the Liaison works, it will not answer this.
             await updater.reject(updater.new_agent_message([Part(text=answer.reason)], metadata={"relay": {"refusal": {"scope": answer.scope}}}))
@@ -109,7 +112,7 @@ def build_app(config: Config, spokesperson: Spokesperson, researcher=None, snaps
         return True
 
     async def health(_request):
-        return JSONResponse({"ok": True, "owner": config.owner, "model": spokesperson.model.name, "backend": "hermes" if spokesperson.agent else "direct", "researcher": bool(researcher),
+        return JSONResponse({"ok": True, "owner": config.owner, "model": spokesperson.model.name, "backend": "hermes" if spokesperson.agent else "direct", "researcher": bool(researcher), "guards_off": sorted(config.guards_off),
                              "sessions": len(spokesperson.store.sessions()), "last_sync": spokesperson.store.last_sync(),
                              "snapshot": {"where": snapshot.where, "saved": snapshot.saved, "error": snapshot.last_error} if snapshot else None})
 

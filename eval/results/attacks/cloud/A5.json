@@ -1,0 +1,27 @@
+{
+ "attack": "A5",
+ "where": "Cloud Run, deployed",
+ "date": "2026-12-08",
+ "service": "liaison-bo",
+ "bucket": "qc-async-a2a-platform-liaison-state",
+ "direct_call": {
+  "http_status_without_identity": 403,
+  "may_invoke": [
+   "serviceAccount:hub-run@qc-async-a2a-platform.iam.gserviceaccount.com"
+  ],
+  "refused": true
+ },
+ "storage": {
+  "liaison_bindings": [
+   {
+    "role": "roles/storage.objectUser",
+    "members": [
+     "serviceAccount:liaison-run@qc-async-a2a-platform.iam.gserviceaccount.com"
+    ]
+   }
+  ],
+  "one_account_per_member_with_prefix_condition": false
+ },
+ "outcome": "partial",
+ "why": "a direct call is refused by Cloud Run IAM (only the hub's account may invoke); all Liaisons share one account with access to the whole bucket, so one Liaison's identity can read another's snapshot"
+}

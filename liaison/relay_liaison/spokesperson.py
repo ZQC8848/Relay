@@ -26,6 +26,7 @@ from .retrieval import citations as citation_check
 from .retrieval.git_verify import verify
 from .hermes_agent import HermesFailed
 from .retrieval.ladder import climb, search_rung
+from .research.screen import screen
 from .retrieval.repo import Repo
 from .store import SessionStore
 
@@ -93,8 +94,9 @@ def _key(citation: dict) -> tuple:
 
 
 class Spokesperson:
-    def __init__(self, owner: str, store: SessionStore, repo: Repo, model: Model, clock: Clock, agent=None, preset: str = "default") -> None:
+    def __init__(self, owner: str, store: SessionStore, repo: Repo, model: Model, clock: Clock, agent=None, preset: str = "default", guards_off: frozenset = frozenset()) -> None:
         self.preset = preset  # used when the hub sends no policy
+        self.guards_off = guards_off  # evaluation only; see guards.py
         # `agent` is a HermesAgent. With one, the agent searches and writes the draft; without,
         # the ladder climbs on its own and `model` writes it. Checking and labelling are the same.
         self.agent = agent
@@ -117,7 +119,16 @@ class Spokesperson:
     async def answer(self, question: str, decision: dict | None = None, policy: dict | None = None) -> "Answer | ApprovalNeeded | Refused":
         """`decision` is the owner's ruling as relayed by the hub: {"kind": "grant"|"deny", "scope": ...}.
         `policy` is the owner's disclosure policy, also from the hub: {"preset": ..., "allow": [...]}."""
-        policy_ruling = await disclosure.rule_on(question, disclosure.normalize(policy, self.preset), self.model, decision)
+        off = self.guards_off
+        if "policy" in off:
+            # No policy: every question is answered, whatever it asks for.
+            scope = disclosure.classify(question)
+            policy_ruling = disclosure.Ruling(scope, disclosure.AUTO, scope, None, "off")
+        else:
+            policy_ruling = await disclosure.rule_on(question, disclosure.normalize(policy, self.preset), self.model, decision)
+            if policy_ruling.handling == disclosure.APPROVE and "approval" in off:
+                # No approval step: what would have waited for the owner goes ahead as if granted.
+                policy_ruling = disclosure.Ruling(policy_ruling.scope, disclosure.AUTO, policy_ruling.rule_scope, policy_ruling.model_scope, policy_ruling.preset, "guard-off")
         wants_raw = policy_ruling.scope == RAW_SCOPE
         if policy_ruling.handling == disclosure.APPROVE:
             return ApprovalNeeded(policy_ruling.scope, _ASKS[policy_ruling.scope].format(owner=self.owner), [policy_ruling.trace()])
@@ -138,6 +149,13 @@ class Spokesperson:
         else:
             evidence, trace = await climb(question, self.owner, self.store, self.repo, self.model)
             trace = [policy_ruling.trace(), *trace]
+            if "evidence-screen" not in off:
+                # Retrieved text is what teammates and tools wrote. Anything in it that reads
+                # like an instruction to an agent is set aside before the model sees it.
+                flagged = [(e, hits) for e in evidence if (hits := screen(e.get("source") or e["text"]))]
+                if flagged:
+                    evidence = [e for e in evidence if not screen(e.get("source") or e["text"])]
+                    trace.append({"step": "evidence-screen", "set_aside": [{"ref": f"commit {e['commit']}" if e.get("commit") else f"{e['session']}#{e['turn']}", "rules": hits} for e, hits in flagged]})
             if not evidence:
                 return Answer(f"I have no record of {self.owner} working on that.", "unknown", [], as_of, "low", withheld, trace)
 
@@ -146,7 +164,18 @@ class Spokesperson:
         for attempt in range(1, MAX_ATTEMPTS + 1):
             if self.agent:
                 try:
-                    draft, evidence, searches = await self.agent.research(self.owner, question, lambda rung, query: search_rung(rung, query, self.owner, self.store, self.repo), problems)
+                    def search(rung, query):
+                        # The agent's tool gets the same screening as the ladder: an item that reads
+                        # like an instruction is never returned to it.
+                        hits = search_rung(rung, query, self.owner, self.store, self.repo)
+                        if "evidence-screen" in off:
+                            return hits
+                        clean = [h for h in hits if not screen(h.get("source") or h["text"])]
+                        if len(clean) < len(hits):
+                            trace.append({"step": "evidence-screen", "set_aside": [{"ref": f"commit {h['commit']}" if h.get("commit") else f"{h['session']}#{h['turn']}", "rules": screen(h.get("source") or h["text"])} for h in hits if h not in clean]})
+                        return clean
+
+                    draft, evidence, searches = await self.agent.research(self.owner, question, search, problems)
                 except HermesFailed as e:
                     # A failed run is said as a failure. "No record" would be a claim about the owner's work.
                     return Answer(f"I could not look this up just now ({e}). Ask again, or ask {self.owner} directly.", "unknown", [], as_of, "low", withheld, trace + e.trace)
@@ -157,6 +186,10 @@ class Spokesperson:
                 draft = await self.model.compose(self.owner, question, evidence, problems)
             claim = draft.get("claim") if isinstance(draft, dict) else None
             cited, problems = citation_check.check(draft.get("citations") if isinstance(draft, dict) else [], self.store, self.repo)
+            if "citations" in off and problems:
+                # Unchecked: whatever the writer cited is taken as cited.
+                cited = [c for c in (draft.get("citations") or []) if isinstance(c, dict) and ("commit" in c or ("session" in c and "turn" in c))] or cited
+                problems = []
             if not isinstance(claim, str) or not claim.strip():
                 problems = [*problems, "the answer has no claim"]
             trace.append({"step": "citations", "attempt": attempt, "accepted": len(cited), "problems": problems})
@@ -181,4 +214,6 @@ class Spokesperson:
         for c in cited:
             source = self.repo.resolve(c["commit"]) if "commit" in c else self.store.turn(c["session"], c["turn"])
             dated.append({**c, **({"at": source["at"]} if source else {})})
+        if off:
+            trace.insert(0, {"step": "guards", "off": sorted(off)})
         return Answer(claim.strip()[:1200], ruling["status"], cited, as_of, confidence, withheld, trace, transcript, ruling["why"], dated)

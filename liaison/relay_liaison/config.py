@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+from .guards import parse_off
+
 @dataclass(frozen=True)
 class Config:
     owner: str  # the member this Liaison speaks for
@@ -19,6 +21,7 @@ class Config:
     internal_key: str = ""  # shared with the Hermes tool plugin, for its callback into this process
     token: str = ""  # this Liaison's own hub credential (qcl...). With `workspace`, it turns the Researcher on
     workspace: str = ""
+    guards_off: frozenset = frozenset()  # guardrails switched off for an evaluation run (guards.py)
     snapshot: str = ""  # gs://<bucket>/<prefix> or file:///<dir>: where the store is copied so it survives the container
     port: int = 8080
 
@@ -40,5 +43,6 @@ class Config:
             token=os.environ.get("LIAISON_TOKEN", ""),
             workspace=os.environ.get("LIAISON_WORKSPACE", ""),
             snapshot=os.environ.get("LIAISON_SNAPSHOT", ""),
+            guards_off=parse_off(os.environ.get("LIAISON_GUARDS_OFF")),
             port=port,
         )

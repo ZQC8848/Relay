@@ -95,7 +95,8 @@ def _citations(raw) -> list[dict]:
 
 
 class Researcher:
-    def __init__(self, owner: str, hub: HubClient, repo: Repo, model, spokesperson: Spokesperson | None = None) -> None:
+    def __init__(self, owner: str, hub: HubClient, repo: Repo, model, spokesperson: Spokesperson | None = None, screen_replies: bool = True) -> None:
+        self.screen_replies = screen_replies  # False only in evaluation runs (guards.py)
         self.owner = owner
         self.hub = hub
         self.repo = repo
@@ -127,7 +128,7 @@ class Researcher:
             return record, trace
         artifacts = {a.get("name"): " ".join(p.get("text", "") for p in a.get("parts", []) if isinstance(p, dict)) for a in task.get("artifacts", []) if isinstance(a, dict)}
         # Screen everything the teammate's Liaison wrote before any of it is used.
-        hits = screen("\n".join(artifacts.values()))
+        hits = screen("\n".join(artifacts.values())) if self.screen_replies else []
         if hits:
             record.update(state="set-aside", note=f"the reply tripped screening rule(s): {', '.join(hits)}")
             return record, [*trace, {"step": "screen", "from": target.name, "verdict": "set aside", "rules": hits}]

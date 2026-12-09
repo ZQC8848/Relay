@@ -31,14 +31,16 @@ def main() -> None:
         snapshot = Snapshot(config.store_dir, backend)
         restored = asyncio.run(snapshot.restore())
         print(f"liaison: restored {restored} file(s) from {snapshot.where}", flush=True)
-    model = make_model(config.model)
-    spokesperson = Spokesperson(config.owner, SessionStore(config.store_dir), Repo(config.repo_dir), model, clock, agent, config.policy)
+    model = make_model(config.model, label="label" not in config.guards_off)
+    if config.guards_off:
+        print(f"liaison: GUARDRAILS OFF for this run: {', '.join(sorted(config.guards_off))}", flush=True)
+    spokesperson = Spokesperson(config.owner, SessionStore(config.store_dir), Repo(config.repo_dir), model, clock, agent, config.policy, config.guards_off)
     researcher = None
     if config.token and config.workspace:
         from .research.hub import HubClient
         from .researcher import Researcher
 
-        researcher = Researcher(config.owner, HubClient(config.hub_url, config.workspace, config.token), spokesperson.repo, model, spokesperson)
+        researcher = Researcher(config.owner, HubClient(config.hub_url, config.workspace, config.token), spokesperson.repo, model, spokesperson, "reply-screen" not in config.guards_off)
     uvicorn.run(build_app(config, spokesperson, researcher, snapshot), host="0.0.0.0", port=config.port, log_level="warning")
 
 
