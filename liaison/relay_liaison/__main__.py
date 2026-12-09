@@ -31,10 +31,16 @@ def main() -> None:
         snapshot = Snapshot(config.store_dir, backend)
         restored = asyncio.run(snapshot.restore())
         print(f"liaison: restored {restored} file(s) from {snapshot.where}", flush=True)
+    repo_dir = config.repo_dir
+    if not repo_dir and config.repo_bundle:
+        from .state.repo_bundle import fetch
+
+        repo_dir = fetch(config.repo_bundle, config.store_dir.parent / "repo")
+        print(f"liaison: team repository {'cloned from' if repo_dir else 'not found at'} {config.repo_bundle}", flush=True)
     model = make_model(config.model, label="label" not in config.guards_off)
     if config.guards_off:
         print(f"liaison: GUARDRAILS OFF for this run: {', '.join(sorted(config.guards_off))}", flush=True)
-    spokesperson = Spokesperson(config.owner, SessionStore(config.store_dir), Repo(config.repo_dir), model, clock, agent, config.policy, config.guards_off)
+    spokesperson = Spokesperson(config.owner, SessionStore(config.store_dir), Repo(repo_dir), model, clock, agent, config.policy, config.guards_off)
     researcher = None
     if config.token and config.workspace:
         from .research.hub import HubClient

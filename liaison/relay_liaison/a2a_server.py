@@ -9,6 +9,7 @@ import asyncio
 import contextlib
 import hmac
 import json
+import time
 
 from google.protobuf.json_format import MessageToDict
 from a2a.helpers.proto_helpers import new_task_from_user_message
@@ -33,7 +34,23 @@ class LiaisonExecutor(AgentExecutor):
         self.spokesperson = spokesperson
         self.researcher = researcher
 
+    def _spent(self) -> dict:
+        model = self.spokesperson.model
+        return {"model_calls": getattr(model, "calls", 0), "model_failures": getattr(model, "failures", 0), **getattr(model, "usage", {})}
+
     async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
+        # One line per run for monitoring: how long it took and what it cost in model tokens.
+        # Numbers only. Runs that overlap on one instance share the counters, so the tokens of
+        # two simultaneous runs are split between their lines arbitrarily; the totals are right.
+        before, started, kind = self._spent(), time.monotonic(), ["answer"]
+        try:
+            await self._run(context, event_queue, kind)
+        finally:
+            after = self._spent()
+            print(json.dumps({"relay_run": {"owner": self.spokesperson.owner, "kind": kind[0], "model": self.spokesperson.model.name, "seconds": round(time.monotonic() - started, 3),
+                                            **{k: after[k] - before.get(k, 0) for k in after}}}), flush=True)
+
+    async def _run(self, context: RequestContext, event_queue: EventQueue, kind: list) -> None:
         updater = TaskUpdater(event_queue, context.task_id, context.context_id)
         # A2A v1.0: the Task itself must be published before its first status update.
         await event_queue.enqueue_event(new_task_from_user_message(context.message))
@@ -42,6 +59,7 @@ class LiaisonExecutor(AgentExecutor):
         # The owner asking their own Liaison is a research request: it goes out to teammates.
         # Only the hub can say so (`self`), and only for the owner in person.
         if relay.get("self") is True and self.researcher:
+            kind[0] = "research"
             report = await self.researcher.answer(context.get_user_input())
             await updater.add_artifact([Part(text=report.render())], name="answer")
             await updater.add_artifact([Part(text=json.dumps(report.to_json(), ensure_ascii=False))], name="answer.json")

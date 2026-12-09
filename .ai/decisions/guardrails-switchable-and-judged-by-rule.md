@@ -54,6 +54,6 @@ was shown to teammates' agents unscreened.
   wording in the file.
 - A Liaison's description of itself on its Agent Card is not checked (A2: partial). The card
   gives no rights; what a forged one can do is draw a Researcher's questions towards it.
-- All Liaisons share one service account today, so on the deployed system one Liaison's
-  identity can read another's snapshot (A5 in the cloud: partial). One account per member
-  with a prefix condition is in the deployment phase.
+- When this was written all Liaisons shared one service account, so one Liaison's identity
+  could read another's snapshot (A5 in the cloud: partial). Since 2026-12-08 each has its
+  own account held to its own prefix and the result is refuse; see `cloud-deployment.md`.

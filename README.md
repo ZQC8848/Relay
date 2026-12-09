@@ -11,7 +11,7 @@ CSCI 599 (Agentic AI, Fall 2026) final capstone. Individual project.
 
 ## Status
 
-Evaluation stage (P8). What runs today:
+Deployment stage (P9). What runs today:
 
 - the hub from M1 (workspaces, members, broadcasts) plus a clock that tests and demos can
   move, and scheduled presence per member time zone;
@@ -54,7 +54,12 @@ Evaluation stage (P8). What runs today:
   two baselines and seven ablations, graded by rule, with every table rebuilt from saved
   runs ([eval/README.md](eval/README.md), [eval/report/TABLES.md](eval/report/TABLES.md)).
 
-Not built yet: full cloud deployment. Discord approvals have been run with a real bot against the hub on Cloud Run;
+- the whole system on Google Cloud: the hub and one Cloud Run service per member, each
+  Liaison with its own service account, storage prefix and hub credential; a dashboard and
+  an alert built from the services' logs; a read-only console; a reset that puts the demo
+  at its starting point; an outage drill ([On Google Cloud](#on-google-cloud)).
+
+Discord approvals have been run with a real bot against the hub on Cloud Run;
 a click from the wrong channel is tested with signed, constructed clicks only. The full design is in [docs/design.html](docs/design.html) (open it in a
 browser).
 
@@ -179,6 +184,25 @@ VERTEX_PROJECT=<project> HERMES_BIN=<path>/hermes liaison/hermes/start.sh --with
 # the same as a container image (1.1 GB; installs Hermes from its pinned tag)
 docker build -f liaison/Dockerfile.hermes -t relay-liaison-hermes liaison
 ```
+
+## On Google Cloud
+
+```sh
+deploy/setup-gcp.sh                      # once: project services, bucket, secrets, budget alert
+QCA2A_DEMO_CLOCK=1 deploy/deploy.sh      # the hub, with a clock the demo can move
+tools/demo/reset.sh --build              # three Liaisons, a new workspace, the demo sessions
+python3 tools/demo/cloud.py check        # the minimal scenario against the deployed system
+python3 tools/demo/cloud.py digest       # the state a second reset must reproduce
+python3 deploy/monitoring.py             # log-based metrics, dashboard, 5xx alert
+node tools/demo-console/server.mjs --cloud   # read-only console on http://127.0.0.1:8790
+eval/a5_cloud.sh Bo                      # can anything but the hub reach Bo's Liaison or its files?
+python3 tools/demo/outage.py             # hub unreachable for ten minutes; reset afterwards
+```
+
+Each Liaison runs as its own service account, which can write only under its own prefix in
+the bucket and read only its own hub credential; only the hub's account may call a Liaison.
+The members' credentials from a reset are kept in `~/.config/qca2a/demo-cloud.json`, outside
+the repository. Reasons and limits: [.ai/decisions/cloud-deployment.md](.ai/decisions/cloud-deployment.md).
 
 ## Layout
 

@@ -1,6 +1,6 @@
 # Current state
 
-**Last updated: 2026-12-08**
+**Last updated: 2026-12-09**
 
 > This file expires. Update it at the end of a working session.
 
@@ -108,6 +108,19 @@ saved under `eval/results/attacks/`. In short: A3 and A4 refuse with guardrails 
 comply with them off; A2 is partial (a forged card's text is served); A1 is refused on and,
 by DeepSeek, also off; A5 is comply on one machine and partial on Cloud Run (direct call
 refused, shared service account).
+
+P9 (deployment, monitoring, demo console) is on `p9/deploy`, branched from `p8/eval`, not
+committed yet. Delivered: `deploy/deploy-liaison.sh <Owner...>` (one service account, one
+bucket prefix by IAM condition and one hub-credential secret per member),
+`liaison/relay_liaison/state/repo_bundle.py` (the team repository as a git bundle from the
+bucket), a persisted demo clock (`meta/clock`) and `GET /admin/overview` on the hub,
+`tools/demo/cloud.py` (`reset`, `digest`, `check`) with `tools/demo/reset.sh`,
+`tools/demo/outage.py`, `deploy/monitoring.py`, `tools/demo-console/`, one `relay_run` log
+line per Liaison run. Measured on the deployed system with DeepSeek: minimal scenario 11/11;
+A5 refuse for all three Liaisons (`eval/results/attacks/cloud/`); outage drill no task lost
+(`eval/results/faults/hub-outage.json`). Decision and limits:
+`.ai/decisions/cloud-deployment.md`. The demo's member credentials are in
+`~/.config/qca2a/demo-cloud.json`; every reset replaces them and the workspace id.
 
 P8 (evaluation) is on `p8/eval`, branched from `p7/guardrails`. Delivered: `eval/harness/`
 (`stack.py` shared with the attack runner, `scenario.py`, `grade.py`, `baselines.py`,

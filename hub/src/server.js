@@ -20,6 +20,8 @@ import { parseOff } from './pipeline/index.js';
 
 const store = process.env.STORE === 'memory' ? new MemoryStore() : new FirestoreStore({ project: process.env.GCP_PROJECT });
 const clock = createClock({ controllable: process.env.DEMO_CLOCK === '1' });
+// A demo clock survives a restart: the offset is kept in the store (see POST /admin/clock).
+if (clock.controllable) clock.restore((await store.get('meta/clock'))?.offsetMs);
 if (process.env.SEED_FILE) await loadSeed(store, process.env.SEED_FILE, { memory: process.env.STORE === 'memory', clock });
 const pipelineOff = parseOff(process.env.PIPELINE_OFF);
 const app = createApp(store, {

@@ -115,3 +115,29 @@ test('seeding: fixed identities work on a memory store and are refused elsewhere
   const body = await r.json();
   assert.equal(body.members[0].tz, 'Asia/Tokyo');
 });
+
+test('a demo clock is put back where an earlier process left it', () => {
+  const real = () => Date.parse('2026-12-08T00:00:00Z');
+  const first = createClock({ controllable: true, real });
+  first.set('2026-12-09T06:00:00Z');
+  const second = createClock({ controllable: true, real });
+  second.restore(first.offsetMs);
+  assert.equal(second.iso(), '2026-12-09T06:00:00.000Z');
+  const fixed = createClock({ real });
+  fixed.restore(first.offsetMs);
+  assert.equal(fixed.iso(), '2026-12-08T00:00:00.000Z');
+});
+
+test('the overview gives the console the hub time and presence, to the admin only', async (t) => {
+  const clock = createClock({ controllable: true });
+  const { call } = await start(t, clock);
+  const ws = (await call('POST', '/admin/workspaces', ADMIN, { name: 'Team' })).body;
+  const inv = (await call('POST', '/admin/invites', ADMIN, { workspace: ws.id, uses: 2 })).body.invite;
+  const alice = (await call('POST', '/join', null, { invite: inv, name: 'Alice', tz: 'America/Los_Angeles' })).body.token;
+  await call('POST', '/admin/clock', ADMIN, { set: '2026-12-08T18:00:00Z' });
+  const out = (await call('GET', `/admin/overview?workspace=${ws.id}`, ADMIN)).body;
+  assert.equal(out.virtual, true);
+  assert.ok(out.now.startsWith('2026-12-08T18:00'));
+  assert.deepEqual(out.members.map((m) => [m.name, m.localTime, m.online, m.liaison]), [['Alice', '10:00', true, false]]);
+  assert.notEqual((await call('GET', `/admin/overview?workspace=${ws.id}`, alice)).status, 200);
+});

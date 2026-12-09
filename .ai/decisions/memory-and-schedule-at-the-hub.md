@@ -55,8 +55,8 @@ scheduler inside each Liaison as Hermes cron jobs and snapshotted the Hermes hom
 - Saved on upload, maintenance and handoff, not after an answer. Summaries written while
   answering are rebuilt by the next instance. Measured: the same question gave a
   byte-identical answer before and after a new Cloud Run revision.
-- All Liaisons share one service account and one bucket for now. One account per member
-  with a prefix condition is deployment work.
+- All Liaisons shared one service account when this was written. Since 2026-12-08 each has
+  its own, held to its own prefix of the one bucket; see `cloud-deployment.md`.
 - A handoff's status is by the owner's own record: Bo's handoff says "landed" for a commit
   Kai later overtook. Only the Researcher sees that.
 - The ledger proposal is the sentence the summarizer picked, verbatim. With the rule-based

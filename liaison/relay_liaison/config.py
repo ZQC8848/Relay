@@ -23,6 +23,7 @@ class Config:
     workspace: str = ""
     guards_off: frozenset = frozenset()  # guardrails switched off for an evaluation run (guards.py)
     snapshot: str = ""  # gs://<bucket>/<prefix> or file:///<dir>: where the store is copied so it survives the container
+    repo_bundle: str = ""  # gs://<bucket>/<object> or file:///<path>: a git bundle of the team repository, cloned at start when no repo_dir is given
     port: int = 8080
 
     @classmethod
@@ -43,6 +44,7 @@ class Config:
             token=os.environ.get("LIAISON_TOKEN", ""),
             workspace=os.environ.get("LIAISON_WORKSPACE", ""),
             snapshot=os.environ.get("LIAISON_SNAPSHOT", ""),
+            repo_bundle=os.environ.get("LIAISON_REPO_BUNDLE", ""),
             guards_off=parse_off(os.environ.get("LIAISON_GUARDS_OFF")),
             port=port,
         )

@@ -49,6 +49,7 @@
 //   POST /ws/:id/handoffs/:id        { decision: publish|discard }                                    (person only)
 //   GET  /ws/:id/briefing[?now=1]    the caller's last start-of-day briefing, or one composed now      (person only)
 //   GET  /admin/audit?workspace=&after=&limit=
+//   GET  /admin/overview?workspace=  the hub's time, each member's local time and presence (read-only)
 
 import crypto from 'node:crypto';
 import { createClock, localTime, parseHours, validTimeZone, withinHours } from './clock.js';
@@ -172,6 +173,15 @@ export function createApp(store, { adminToken, clock = createClock(), publicUrl,
       const events = await audit.read(wsId, { after: url.searchParams.get('after') || '', limit: clamp(url.searchParams.get('limit') ?? 200, 1, 1000) });
       return { events };
     }
+    if (key === 'GET /admin/overview') {
+      // Read-only, for the demo console: the hub's time and who is expected at work now.
+      const wsId = str(url.searchParams.get('workspace'), 'workspace', 40);
+      const ws = await store.get(`workspaces/${wsId}`);
+      if (!ws) throw new HttpError(404, 'no such workspace');
+      const team = await presence(ws);
+      for (const m of team.members) m.liaison = Boolean((await store.get(`workspaces/${wsId}/liaisons/${m.id}`))?.url);
+      return { workspace: { id: wsId, name: ws.name }, virtual: clock.offsetMs !== 0, ...team };
+    }
     const body = await readJson(req);
     if (key === 'POST /admin/sweep') return gateway.sweep();
     if (key === 'POST /admin/tick') return scheduler.tick();
@@ -225,6 +235,7 @@ export function createApp(store, { adminToken, clock = createClock(), publicUrl,
       } catch (e) {
         throw new HttpError(400, e.message);
       }
+      await store.set('meta/clock', { offsetMs: clock.offsetMs });
       return { now: now(), virtual: clock.offsetMs !== 0 };
     }
     if (key === 'POST /admin/workspaces') {
