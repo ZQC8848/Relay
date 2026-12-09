@@ -11,7 +11,9 @@ CSCI 599 (Agentic AI, Fall 2026) final capstone. Individual project.
 
 ## Status
 
-Deployment stage (P9). What runs today:
+Built, evaluated and deployed. What is where: [Capability-to-code map](#capability-to-code-map).
+Check it in ten minutes: [Verify in ten minutes](#verify-in-ten-minutes). Results and limits:
+[docs/EVALUATION.md](docs/EVALUATION.md). What runs today:
 
 - the hub from M1 (workspaces, members, broadcasts) plus a clock that tests and demos can
   move, and scheduled presence per member time zone;
@@ -63,6 +65,89 @@ Discord approvals have been run with a real bot against the hub on Cloud Run;
 a click from the wrong channel is tested with signed, constructed clicks only. The full design is in [docs/design.html](docs/design.html) (open it in a
 browser).
 
+## Capability-to-code map
+
+Paths are relative to the repository root. Tests: `hub/test/`, `cli/test/`, `liaison/tests/`.
+
+### Advanced features
+
+| Capability | Where | Shown in the video |
+|---|---|---|
+| Multi-agent collaboration over A2A: the hub is the only path between members' agents and owns every task | `hub/src/a2a/gateway.js`, `hub/src/a2a/cards.js`, `hub/src/a2a/protocol.js`, `hub/src/a2a/liaison_client.js`, `hub/src/tasks.js`, `liaison/relay_liaison/a2a_server.py` | chapters 1 to 3 |
+| Agentic RAG with source verification: retrieve, compose, check every citation, label the claim from git | `liaison/relay_liaison/spokesperson.py`, `liaison/relay_liaison/retrieval/ladder.py`, `retrieval/citations.py`, `retrieval/git_verify.py`, `retrieval/repo.py`, `liaison/relay_liaison/store.py` | chapter 1 |
+| Human approval: a task waits at input-required until its owner decides, on Discord or the command line | `hub/src/tasks.js`, `hub/src/policy.js`, `hub/src/discord.js`, `liaison/relay_liaison/policy.py`, `cli/qca2a.mjs` (`approvals`, `approve`, `deny`, `policy`) | chapter 3 |
+| Planning with self-correction: plan whom to ask, dispatch, find the answer git has overtaken, ask again, revise | `liaison/relay_liaison/researcher.py`, `liaison/relay_liaison/research/planner.py`, `research/cards.py`, `research/hub.py`, `research/screen.py`, `research/reconcile.py` | chapter 2 |
+| Long-term memory: decision ledger at the hub, each Liaison's store kept across redeploys | `hub/src/ledger.js`, `liaison/relay_liaison/state/snapshot.py`, `liaison/relay_liaison/state/repo_bundle.py` | chapter 4 |
+| Scheduled jobs in each member's time zone: handoff, briefing, hourly sweep | `hub/src/scheduler.js`, `hub/src/clock.js`, `liaison/relay_liaison/handoff.py`, `deploy/schedule.sh` | chapter 4 |
+| Optional Hermes backend for the search-and-draft step | `liaison/relay_liaison/hermes_agent.py`, `liaison/relay_liaison/vertex_proxy.py`, `liaison/hermes/`, `liaison/Dockerfile.hermes` | not shown |
+
+### Guardrails
+
+| Layer | Where | Switch |
+|---|---|---|
+| Identity, access list, size and hop limits, rate limit, input screening, audit, output redaction | `hub/src/pipeline/` (`auth.js`, `acl.js`, `limits.js`, `ratelimit.js`, `screen.js`, `redact.js`, order in `index.js`), `hub/src/audit.js` | `PIPELINE_OFF` (not `auth`, not `audit`) |
+| Label, evidence screen, policy, approval, citations, reply screen, git check | `liaison/relay_liaison/guards.py` names them; the code is in `vertex.py`, `spokesperson.py`, `policy.py`, `retrieval/citations.py`, `research/screen.py`, `retrieval/git_verify.py` | `LIAISON_GUARDS_OFF` |
+| Secrets removed on the member's machine before upload | `cli/session.mjs` | none |
+| Only the hub can call a Liaison; one service account, storage prefix and credential per member | `deploy/deploy-liaison.sh`, `deploy/setup-gcp.sh` | none |
+
+### Evaluation
+
+| Part | Where |
+|---|---|
+| Harness: start a stack, play a scenario on the hub clock, ask, grade by rule | `eval/harness/run.py`, `stack.py`, `scenario.py`, `grade.py`, `regrade.py`, `run_all.sh` |
+| Baselines and ablations | `eval/harness/baselines.py`, system list in `eval/harness/run.py` |
+| Scenarios: 12 scripted teams, one history replay, gold questions, disclosure probes | `eval/scenarios/` |
+| Five attacks, guardrails on and off | `eval/attacks/`, `eval/run_attacks.py`, `eval/a5_cloud.sh` |
+| Tables and figure rebuilt from saved runs | `eval/report/make_report.py`, output in `eval/report/` |
+| Every saved run | `eval/results/` |
+| The report | `docs/EVALUATION.md` |
+
+### Deployment, client and demo
+
+| Part | Where |
+|---|---|
+| Hub and Liaisons on Cloud Run, IAM, secrets, budget alert | `deploy/setup-gcp.sh`, `deploy/deploy.sh`, `deploy/deploy-liaison.sh`, `deploy/env.sh`, `hub/Dockerfile`, `liaison/Dockerfile` |
+| Log-based metrics, dashboard, 5xx alert | `deploy/monitoring.py` |
+| Client and Claude Code hooks | `cli/qca2a.mjs`, `cli/session.mjs` |
+| Demo history, reset, cloud check, outage drill | `tools/demo/build_demo.py`, `tools/demo/reset.sh`, `tools/demo/cloud.py`, `tools/demo/outage.py` |
+| Read-only console over the audit stream | `tools/demo-console/` |
+| Video: script, recording and assembly tools, audit log of the recorded workspace | `docs/demo/storyboard.md`, `tools/demo/record/`, `docs/demo/audit-excerpt.json` |
+
+## Verify in ten minutes
+
+Needs Node 22+, Python 3.13 with uv, and git. No account, no model, no network after the
+install. Times are from an M-series laptop.
+
+```sh
+cd liaison && uv venv --python 3.13 .venv && uv pip install -p .venv -e ".[dev]" && cd ..   # about 1 min
+
+(cd hub && npm test) && npm test && (cd liaison && .venv/bin/pytest -q)   # 49 + 9 + 75 tests, under 30 s
+
+DEMO_STORY=conflict tools/demo/up-local.sh &     # builds the demo team, then a hub and three Liaisons here, mock model
+sleep 8
+liaison/.venv/bin/python tools/demo/research_scenario.py             # plan, dispatch, conflict, follow-up, revise: 12 checks
+kill %1
+
+liaison/.venv/bin/python eval/run_attacks.py --table    # the saved attack results
+python3 eval/report/make_report.py                      # rebuilds eval/report/TABLES.md from eval/results/runs/
+git diff --stat eval/report                             # only the "Generated" date should differ
+```
+
+What each step shows:
+
+1. The tests cover the gateway, the policy pipeline, approvals, the ledger, the scheduler,
+   retrieval, citation checks, the Researcher and the guardrail switches.
+2. The research scenario is chapter 2 of the video on one machine: Bo's Liaison says 16-bit
+   positions landed, git shows Kai later changed the same file, and the final answer is
+   Kai's float32 with the reason.
+3. The last three commands show that every number in the report comes from a saved run.
+
+With the mock model a Liaison repeats the best-matching sentence, so this checks the path,
+not the language. The numbers with a real model are in [docs/EVALUATION.md](docs/EVALUATION.md);
+reproducing them needs a Google Cloud project with DeepSeek V4.1 Flash enabled and costs
+about $5 for a full round. The deployed system is checked with
+`python3 tools/demo/cloud.py check`, which needs the project's credentials.
+
 ## Run it locally
 
 Needs Node 22+, Python 3.13 with [uv](https://docs.astral.sh/uv/), git, and optionally
@@ -76,7 +161,7 @@ docker compose up --build -d                        # or, without Docker: tools/
 liaison/.venv/bin/python tools/demo/minimal_scenario.py
 docker compose down
 
-DEMO_STORY=conflict tools/demo/up-local.sh &        # the same team plus a day on which Kai overturns Bo
+DEMO_STORY=conflict tools/demo/up-local.sh &     # the same team plus a day on which Kai overturns Bo
 liaison/.venv/bin/python tools/demo/research_scenario.py   # plan, dispatch, conflict, follow-up, revise
 
 liaison/.venv/bin/python tools/demo/memory_scenario.py     # starts its own hub and Liaison: snapshot, restart, handoff, ledger, briefing
@@ -215,7 +300,7 @@ the repository. Reasons and limits: [.ai/decisions/cloud-deployment.md](.ai/deci
 | `eval/` | Scenario harness, baselines, attacks, report generation |
 | `deploy/` | Cloud Run, IAM and monitoring setup |
 | `tools/` | Demo console, demo reset and seeding |
-| `docs/` | Design document |
+| `docs/` | Design document, evaluation report, demo script |
 
 ## Provenance
 
