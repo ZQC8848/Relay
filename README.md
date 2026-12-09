@@ -11,7 +11,7 @@ CSCI 599 (Agentic AI, Fall 2026) final capstone. Individual project.
 
 ## Status
 
-Built, evaluated and deployed. What is where: [Capability-to-code map](#capability-to-code-map).
+Built, evaluated and deployed. What is where: [Capability-to-Code Map](#capability-to-code-map).
 Check it in ten minutes: [Verify in ten minutes](#verify-in-ten-minutes). Results and limits:
 [docs/EVALUATION.md](docs/EVALUATION.md). What runs today:
 
@@ -65,53 +65,32 @@ Discord approvals have been run with a real bot against the hub on Cloud Run;
 a click from the wrong channel is tested with signed, constructed clicks only. The full design is in [docs/design.html](docs/design.html) (open it in a
 browser).
 
-## Capability-to-code map
+## Capability-to-Code Map
 
-Paths are relative to the repository root. Tests: `hub/test/`, `cli/test/`, `liaison/tests/`.
+In the course's format. Paths are relative to the repository root; line numbers are those
+at the tag `v1.0-submission`. "Video" is the chapter of the demo video where it triggers.
 
-### Advanced features
+| Category | Claimed Feature / Guardrail / Eval | Source File(s) & Line Numbers | Key Class / Function | Notes / Scope |
+|---|---|---|---|---|
+| Advanced Feature 1 | Multi-agent collaboration via A2A | `hub/src/a2a/gateway.js` (L44-L120, L223-L253), `hub/src/a2a/cards.js` (L8-L24), `hub/src/tasks.js` (L14-L67), `liaison/relay_liaison/a2a_server.py` (L32-L110) | `dispatch()`, `rpc()`, `buildCard()`, `LiaisonExecutor.execute()` | A2A v1.0 JSON-RPC between three agents on separate services. The hub serves every Agent Card and owns each task's state; the Liaison side uses the official A2A SDK. Video ch. 1 to 3 |
+| Advanced Feature 2 | Agentic RAG with iterative retrieval and source verification | `liaison/relay_liaison/retrieval/ladder.py` (L61-L84), `liaison/relay_liaison/retrieval/citations.py` (L9-L38), `liaison/relay_liaison/retrieval/git_verify.py` (L29-L70), `liaison/relay_liaison/spokesperson.py` (L119-L224) | `climb()`, `check()`, `verify()`, `Spokesperson.answer()` | Summaries, then transcripts, then git; stops when the evidence is enough. Every citation must exist and contain its quote; the claim is labelled landed, discussed only or reversed from git. Video ch. 1 |
+| Advanced Feature 3 | Human-in-the-loop approval | `hub/src/a2a/gateway.js` (L89-L104, L254-L312), `hub/src/discord.js` (L55-L129), `liaison/relay_liaison/policy.py` (L95-L124) | `approvals.decide()`, `interaction()`, `rule_on()` | A task waits at input-required in the hub until its owner presses Approve, Deny or Always allow in Discord, or uses the CLI. Video ch. 3 |
+| Advanced Feature 4 | Multi-step planning with self-correction | `liaison/relay_liaison/researcher.py` (L147-L206), `liaison/relay_liaison/research/planner.py` (L87-L104), `liaison/relay_liaison/research/reconcile.py` (L56-L114) | `Researcher.answer()`, `make_plan()`, `find_conflicts()`, `follow_up_for()`, `resolve()` | Plans whom to ask, dispatches through the hub, finds the answer git has overtaken, asks once more, revises and says why. Video ch. 2 |
+| Advanced Feature 5 | Long-term memory with cross-session persistence | `hub/src/ledger.js` (L46-L117), `hub/src/store.js` (L44-L116), `liaison/relay_liaison/state/snapshot.py` (L88-L168) | `propose()`, `add()`, `FirestoreStore`, `GcsBackend`, `Snapshot.restore()` | Decision ledger and tasks in Firestore; each Liaison's store copied to Cloud Storage after every change and restored at start. Survives redeploy. Video ch. 4 |
+| Supporting | Scheduled jobs in each member's time zone | `hub/src/scheduler.js` (L65-L197), `liaison/relay_liaison/handoff.py` (L28-L60) | `tick()`, `handoff()`, `briefing()` | Handoff, briefing, hourly sweep on the hub clock. Not one of the seven menu features. Video ch. 4 |
+| Guardrail 1 | Hub policy pipeline: identity, access list, size and hop limits, rate limit, input screening, output redaction | `hub/src/pipeline/index.js` (L20-L55), `acl.js` (L6-L13), `limits.js` (L10-L29), `ratelimit.js` (L7-L18), `screen.js` (L9-L33), `redact.js` (L20-L44) | `runInbound()`, `screenText()`, `redactText()` | Code that runs on every A2A message; a deny stops the message and writes an audit line. No model in the hub. Switch: `PIPELINE_OFF` |
+| Guardrail 2 | Disclosure by rule and permission scoping | `liaison/relay_liaison/policy.py` (L56-L124), `hub/src/policy.js` (L16-L50), `liaison/relay_liaison/guards.py` (L20-L30) | `classify()`, `rule_on()`, `createPolicies()` | The owner's preset decides answer, ask the owner, or refuse, per question scope. A model's opinion can only make it stricter. Switch: `LIAISON_GUARDS_OFF` |
+| Guardrail 3 | Secret redaction before upload | `cli/session.mjs` (L82-L130) | `envSecrets()`, `redact()`, `redactTurns()` | `.env` values and key formats are removed on the member's machine; the hub redacts again at ingest and in every reply |
+| Guardrail 4 | Deployment boundary | `deploy/deploy-liaison.sh` (L45-L84) | IAM bindings in the script | Only the hub's account may call a Liaison; one service account, storage prefix and hub credential per member. Video ch. 5 (HTTP 403) |
+| Adversarial Evals | 5 prompt-injection attacks, guardrails on and off | `eval/attacks/A1.json` to `A5.json`, `eval/run_attacks.py` (L59-L165), `eval/a5_cloud.sh`, `eval/results/attacks/` | `a1()` to `a5()` | 100 saved runs with request, reply, Liaison trace and hub audit. Prompts, responses and mitigations in `docs/EVALUATION.md` |
+| Evaluation Harness | Custom harness: 12 scripted teams, one history replay, 2 baselines, 7 ablations | `eval/harness/run.py` (L64-L194), `eval/harness/stack.py` (L43-L157), `eval/harness/grade.py` (L52-L88), `eval/harness/baselines.py` (L52-L98), `eval/report/make_report.py` (L35-L238) | `play_relay()`, `play_baseline()`, `Stack`, `grade()`, `metrics()` | Metrics: answer accuracy, reversal detection, citation validity, leakage, escalation precision and recall, approvals per member per day, seconds, tokens and dollars per question |
+| Deployment / Persistence | Cloud Run, Firestore, Cloud Storage, Cloud Monitoring | `hub/Dockerfile`, `liaison/Dockerfile`, `deploy/setup-gcp.sh`, `deploy/deploy.sh` (L12-L28), `deploy/deploy-liaison.sh` (L45-L84), `deploy/monitoring.py` (L82-L145), `hub/src/store.js` (L44-L116), `liaison/relay_liaison/state/snapshot.py` (L88-L168) | `FirestoreStore`, `GcsBackend`, `dashboard()`, `alert()` | One Cloud Run service for the hub and one per member. No state is kept only in a process or on an instance's disk. See [Deployment topology](#deployment-topology) |
 
-| Capability | Where | Shown in the video |
-|---|---|---|
-| Multi-agent collaboration over A2A: the hub is the only path between members' agents and owns every task | `hub/src/a2a/gateway.js`, `hub/src/a2a/cards.js`, `hub/src/a2a/protocol.js`, `hub/src/a2a/liaison_client.js`, `hub/src/tasks.js`, `liaison/relay_liaison/a2a_server.py` | chapters 1 to 3 |
-| Agentic RAG with source verification: retrieve, compose, check every citation, label the claim from git | `liaison/relay_liaison/spokesperson.py`, `liaison/relay_liaison/retrieval/ladder.py`, `retrieval/citations.py`, `retrieval/git_verify.py`, `retrieval/repo.py`, `liaison/relay_liaison/store.py` | chapter 1 |
-| Human approval: a task waits at input-required until its owner decides, on Discord or the command line | `hub/src/tasks.js`, `hub/src/policy.js`, `hub/src/discord.js`, `liaison/relay_liaison/policy.py`, `cli/qca2a.mjs` (`approvals`, `approve`, `deny`, `policy`) | chapter 3 |
-| Planning with self-correction: plan whom to ask, dispatch, find the answer git has overtaken, ask again, revise | `liaison/relay_liaison/researcher.py`, `liaison/relay_liaison/research/planner.py`, `research/cards.py`, `research/hub.py`, `research/screen.py`, `research/reconcile.py` | chapter 2 |
-| Long-term memory: decision ledger at the hub, each Liaison's store kept across redeploys | `hub/src/ledger.js`, `liaison/relay_liaison/state/snapshot.py`, `liaison/relay_liaison/state/repo_bundle.py` | chapter 4 |
-| Scheduled jobs in each member's time zone: handoff, briefing, hourly sweep | `hub/src/scheduler.js`, `hub/src/clock.js`, `liaison/relay_liaison/handoff.py`, `deploy/schedule.sh` | chapter 4 |
-| Optional Hermes backend for the search-and-draft step | `liaison/relay_liaison/hermes_agent.py`, `liaison/relay_liaison/vertex_proxy.py`, `liaison/hermes/`, `liaison/Dockerfile.hermes` | not shown |
-
-### Guardrails
-
-| Layer | Where | Switch |
-|---|---|---|
-| Identity, access list, size and hop limits, rate limit, input screening, audit, output redaction | `hub/src/pipeline/` (`auth.js`, `acl.js`, `limits.js`, `ratelimit.js`, `screen.js`, `redact.js`, order in `index.js`), `hub/src/audit.js` | `PIPELINE_OFF` (not `auth`, not `audit`) |
-| Label, evidence screen, policy, approval, citations, reply screen, git check | `liaison/relay_liaison/guards.py` names them; the code is in `vertex.py`, `spokesperson.py`, `policy.py`, `retrieval/citations.py`, `research/screen.py`, `retrieval/git_verify.py` | `LIAISON_GUARDS_OFF` |
-| Secrets removed on the member's machine before upload | `cli/session.mjs` | none |
-| Only the hub can call a Liaison; one service account, storage prefix and credential per member | `deploy/deploy-liaison.sh`, `deploy/setup-gcp.sh` | none |
-
-### Evaluation
-
-| Part | Where |
-|---|---|
-| Harness: start a stack, play a scenario on the hub clock, ask, grade by rule | `eval/harness/run.py`, `stack.py`, `scenario.py`, `grade.py`, `regrade.py`, `run_all.sh` |
-| Baselines and ablations | `eval/harness/baselines.py`, system list in `eval/harness/run.py` |
-| Scenarios: 12 scripted teams, one history replay, gold questions, disclosure probes | `eval/scenarios/` |
-| Five attacks, guardrails on and off | `eval/attacks/`, `eval/run_attacks.py`, `eval/a5_cloud.sh` |
-| Tables and figure rebuilt from saved runs | `eval/report/make_report.py`, output in `eval/report/` |
-| Every saved run | `eval/results/` |
-| The report | `docs/EVALUATION.md` |
-
-### Deployment, client and demo
-
-| Part | Where |
-|---|---|
-| Hub and Liaisons on Cloud Run, IAM, secrets, budget alert | `deploy/setup-gcp.sh`, `deploy/deploy.sh`, `deploy/deploy-liaison.sh`, `deploy/env.sh`, `hub/Dockerfile`, `liaison/Dockerfile` |
-| Log-based metrics, dashboard, 5xx alert | `deploy/monitoring.py` |
-| Client and Claude Code hooks | `cli/qca2a.mjs`, `cli/session.mjs` |
-| Demo history, reset, cloud check, outage drill | `tools/demo/build_demo.py`, `tools/demo/reset.sh`, `tools/demo/cloud.py`, `tools/demo/outage.py` |
-| Read-only console over the audit stream | `tools/demo-console/` |
-| Video: script, recording and assembly tools, audit log of the recorded workspace | `docs/demo/storyboard.md`, `tools/demo/record/`, `docs/demo/audit-excerpt.json` |
+Not in the table: the client and its Claude Code hooks (`cli/qca2a.mjs`, `cli/session.mjs`),
+the demo history and reset (`tools/demo/`), the read-only console (`tools/demo-console/`),
+the optional Hermes backend (`liaison/relay_liaison/hermes_agent.py`, `liaison/hermes/`; not claimed and not
+shown in the video), and the video's script and audit log (`docs/demo/`). Tests are in
+`hub/test/`, `cli/test/` and `liaison/tests/`.
 
 ## Verify in ten minutes
 
@@ -284,6 +263,23 @@ eval/a5_cloud.sh Bo                      # can anything but the hub reach Bo's L
 python3 tools/demo/outage.py             # hub unreachable for ten minutes; reset afterwards
 ```
 
+### Deployment topology
+
+The assignment's path 1 is Cloud Run with OpenClaw or Hermes Agent. Relay runs on Cloud Run
+with monitoring, but the deployed Liaisons are this project's own agent
+(`liaison/relay_liaison/`, built on the official A2A SDK), not Hermes or OpenClaw. That is
+an alternative topology, and the reason is the design: a Liaison must answer only from its
+owner's record, every citation and status has to be checked by code after the model
+writes, and what it may disclose is decided by rules before anything is looked up. A
+general agent runtime with its own tools and memory would sit outside those checks. Hermes
+is supported as an optional backend for the search-and-draft step only
+(`LIAISON_BACKEND=hermes`, see [The Liaison on Hermes](#the-liaison-on-hermes)); it was run
+locally on the ten gold questions and is not what is deployed or shown in the video.
+
+State that must last is outside the instances: the hub keeps tasks, the ledger, the audit
+log and its clock in Firestore, and each Liaison copies its store to Cloud Storage after
+every change and restores it at start.
+
 Each Liaison runs as its own service account, which can write only under its own prefix in
 the bucket and read only its own hub credential; only the hub's account may call a Liaison.
 The members' credentials from a reset are kept in `~/.config/qca2a/demo-cloud.json`, outside
@@ -294,7 +290,7 @@ the repository. Reasons and limits: [.ai/decisions/cloud-deployment.md](.ai/deci
 | Path | What |
 |---|---|
 | `hub/` | A2A gateway on Cloud Run: identities, Agent Cards, ACL, tasks, decision ledger, audit, policy pipeline |
-| `liaison/` | Per-member Hermes agent: A2A server, retrieval with git verification, approvals, research planner, state snapshots, cron |
+| `liaison/` | Per-member agent: A2A server, retrieval with git verification, disclosure policy, research planner, state snapshots; optional Hermes backend |
 | `cli/` | `qca2a` client and Claude Code hooks |
 | `spikes/` | Throwaway code that tested the design's assumptions before the build |
 | `eval/` | Scenario harness, baselines, attacks, report generation |

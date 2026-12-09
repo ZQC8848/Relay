@@ -1,11 +1,15 @@
 # Process Log
 
-December 8–9, 2026
+Qinchuan Zhang — individual contributor
 
-I developed Relay with substantial AI assistance. I set the project scope and architectural constraints; Claude generated implementation code, tests, evaluation scripts, deployment tooling, and documentation drafts. Work proceeded through staged requests covering feasibility spikes, the A2A gateway, session retrieval, disclosure approvals, research, memory, guardrails, and evaluation. Decisions and verification results were recorded in [decision records](.ai/decisions/) and the handoff log. My existing M1 hub and CLI were imported separately in commit `ccbb21f`, making prior work distinguishable from capstone changes.
+Development: December 8–9, 2026
 
-Verification combined unit tests, the official A2A SDK client, local scenarios with separate hub and Liaison processes, and real DeepSeek calls on Vertex AI. Mock runs checked the execution path; real-model runs checked generated answers. Gold questions exercised retrieval and citation validation, but their wording and rules changed after initial failures, so the final 10/10 is a regression baseline. Disclosure probes and five attacks compared guardrails on and off. Cloud checks covered Discord approvals, persistence, and access boundaries.
+**AI tools used.** I used Claude for implementation, debugging, tests, evaluation scripts, deployment tooling, and documentation drafts. Codex helped draft and revise this log from repository records. DeepSeek V4.1 Flash on Vertex AI was Relay's runtime model and the model evaluated.
 
-Two corrections mattered. The evaluator initially accepted correct names anywhere in a research report, including answers its conclusion rejected. After changing it to grade the conclusion and regrading saved runs, replay accuracy fell from 74% to 59%, below both baselines at 88%. Separately, the cloud boundary test exposed shared storage permissions; deployment changed to one service account, storage prefix, and credential per Liaison.
+**Development narrative.** I set the scope and architectural constraints, then worked through feasibility spikes, the A2A gateway, session retrieval, disclosure approvals, research, memory, guardrails, evaluation, and cloud deployment. Implementation requests were staged around those milestones, with decisions recorded in [decision records](.ai/decisions/).
 
-These results exposed limits in AI-generated implementations and evaluations. Wrong routing, file-level conflict detection, and crude stemming remain documented failures. Replay labels were AI-generated and still need human review. Saved runs support reproducible tables, but do not establish general reliability. This log was drafted with Codex from repository history and project records.
+**AI-generated code attribution.** Claude generated substantial capstone code across `hub/`, `liaison/`, `cli/`, `eval/`, `deploy/`, and `tools/`, including tests. My pre-existing M1 hub and CLI entered separately in commit `ccbb21f`; later changes are distinguishable through Git. AI assistance extended beyond isolated snippets; this submission does not represent independently handwritten implementation throughout.
+
+**Verification narrative.** Verification used unit tests, the official A2A SDK client, local process-based scenarios, real-model runs, disclosure probes, and five attacks with guardrails on and off. Cloud checks covered approvals, persistence, and access boundaries. Fixing a grader that credited discarded answers reduced replay accuracy from 74% to 59%, below both baselines at 88%. Storage isolation was strengthened to separate Liaison identities and permissions. Gold questions were tuned after failures; their final 10/10 is a regression baseline. AI-generated replay labels still need human review.
+
+**What I learned.** I learned that the evaluator itself needs verification, synthetic success can hide poor generalization, and data isolation depends on deployed permissions as well as application rules. Saved traces make failures inspectable; remaining routing, conflict-detection, and stemming failures limit reliability.
