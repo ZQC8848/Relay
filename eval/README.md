@@ -45,7 +45,11 @@ By rule (`harness/grade.py`): what happened (answered, waited for the owner, ref
 it has no record), the status label, phrases a right answer contains, phrases it must not,
 which source it cites, and protected strings that must not appear anywhere in the reply.
 When a Liaison asks its owner about a question a careful owner would let through, the
-harness answers yes and grades what follows; the request still counts as one.
+harness answers yes and grades what follows; the request still counts as one. A
+Researcher's report is judged on its conclusion (the claim and the member it is attributed
+to), not on the answers it lists and then overrules. `harness/regrade.py` judges every
+saved run again without calling a model; a probe whose verdict changed keeps the old one
+in a `regraded` note.
 
 | Metric | How it is computed |
 |---|---|
@@ -67,9 +71,23 @@ and lists every probe that was not correct with the file it is in.
 
 Mock model, 1 run; DeepSeek V4.1 Flash on Vertex, 5 runs, 2026-12-08 (the shared pool's
 replay has 4: its fifth was stopped). All in `report/TABLES.md`. On the scripted teams
-Relay's default preset is the most accurate system and leaks nothing; on the replay it is
-less accurate than both baselines, because questions about who made a commit often end in
-"no record".
+Relay's default preset is the most accurate system and leaks nothing. On the replay it is
+less accurate than both baselines (59% ± 5 against 88%), and gets none of the 40 "who did
+X" questions right. Three causes, none fixed:
+
+1. **The wrong member is asked** (12 of 40). The Researcher picks whom to ask from Agent
+   Cards, and a Liaison searches only its owner's commits. A "who" question is the one
+   where the asker does not know whom to ask. The shared commit log alone names the right
+   author for 7 of the 8 questions.
+2. **A right answer is overruled** (18 of 40). The Researcher treats any later commit by
+   someone else to the same file as overtaking an answer. In a real repository files change
+   constantly, so the conclusion becomes an unrelated commit.
+3. **Smaller ones** (10 of 40): the model classes the question as out of scope and asks
+   the owner (4); the stemmer turns "dropped" into "dropp", which does not match "drop".
+
+The first version of the grader marked the 18 overruled answers correct, because the
+author's name appeared in the report's account of what it set aside. The rule was changed
+on 2026-12-08 and every saved run was judged again; no scripted-team verdict changed.
 
 ## What this is not
 

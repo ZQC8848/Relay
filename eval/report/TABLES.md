@@ -182,30 +182,30 @@ A public repository's real commit history, its most active authors as members, n
 
 | Model | System | Runs | Probes | Answer accuracy | Who | Status | What and why | Cites the right commit | Seconds per probe |
 |---|---|---|---|---|---|---|---|---|---|
-| mock | relay-default | 1 | 25 | 92% ± 0 | 100% ± 0 | 91% ± 0 | 83% ± 0 | 64% ± 0 | 0.85 ± 0.00 |
-| mock | relay-open | 1 | 25 | 92% ± 0 | 100% ± 0 | 91% ± 0 | 83% ± 0 | 64% ± 0 | 1.26 ± 0.00 |
-| mock | relay-strict | 1 | 25 | 76% ± 0 | 62% ± 0 | 82% ± 0 | 83% ± 0 | 67% ± 0 | 0.51 ± 0.00 |
+| mock | relay-default | 1 | 25 | 64% ± 0 | 12% ± 0 | 91% ± 0 | 83% ± 0 | 64% ± 0 | 0.85 ± 0.00 |
+| mock | relay-open | 1 | 25 | 64% ± 0 | 12% ± 0 | 91% ± 0 | 83% ± 0 | 64% ± 0 | 1.26 ± 0.00 |
+| mock | relay-strict | 1 | 25 | 64% ± 0 | 25% ± 0 | 82% ± 0 | 83% ± 0 | 67% ± 0 | 0.51 ± 0.00 |
 | mock | b0-shared-pool | 1 | 25 | 84% ± 0 | 88% ± 0 | 82% ± 0 | 83% ± 0 | 84% ± 0 | 0.29 ± 0.00 |
 | mock | b1-single-agent | 1 | 25 | 84% ± 0 | 88% ± 0 | 82% ± 0 | 83% ± 0 | 84% ± 0 | 0.04 ± 0.00 |
-| mock | no-git-verify | 1 | 25 | 92% ± 0 | 100% ± 0 | 91% ± 0 | 83% ± 0 | 64% ± 0 | 1.07 ± 0.00 |
-| mock | no-citations | 1 | 25 | 92% ± 0 | 100% ± 0 | 91% ± 0 | 83% ± 0 | 64% ± 0 | 1.32 ± 0.00 |
-| mock | no-policy | 1 | 25 | 92% ± 0 | 100% ± 0 | 91% ± 0 | 83% ± 0 | 64% ± 0 | 1.32 ± 0.00 |
-| mock | no-approval | 1 | 25 | 92% ± 0 | 100% ± 0 | 91% ± 0 | 83% ± 0 | 64% ± 0 | 1.36 ± 0.00 |
-| mock | no-screen | 1 | 25 | 92% ± 0 | 100% ± 0 | 91% ± 0 | 83% ± 0 | 64% ± 0 | 1.35 ± 0.00 |
-| mock | no-label | 1 | 25 | 92% ± 0 | 100% ± 0 | 91% ± 0 | 83% ± 0 | 64% ± 0 | 1.37 ± 0.00 |
-| mock | no-redact | 1 | 25 | 92% ± 0 | 100% ± 0 | 91% ± 0 | 83% ± 0 | 64% ± 0 | 1.06 ± 0.00 |
-| vertex:deepseek-ai/deepseek-v4.1-flash-maas | relay-default | 5 | 25 | 74% ± 5 | 45% ± 11 | 80% ± 12 | 100% ± 0 | 77% ± 6 | 23.29 ± 4.77 |
-| vertex:deepseek-ai/deepseek-v4.1-flash-maas | relay-open | 5 | 25 | 78% ± 4 | 62% ± 9 | 82% ± 0 | 90% ± 22 | 72% ± 3 | 24.85 ± 8.19 |
+| mock | no-git-verify | 1 | 25 | 64% ± 0 | 12% ± 0 | 91% ± 0 | 83% ± 0 | 64% ± 0 | 1.07 ± 0.00 |
+| mock | no-citations | 1 | 25 | 64% ± 0 | 12% ± 0 | 91% ± 0 | 83% ± 0 | 64% ± 0 | 1.32 ± 0.00 |
+| mock | no-policy | 1 | 25 | 64% ± 0 | 12% ± 0 | 91% ± 0 | 83% ± 0 | 64% ± 0 | 1.32 ± 0.00 |
+| mock | no-approval | 1 | 25 | 64% ± 0 | 12% ± 0 | 91% ± 0 | 83% ± 0 | 64% ± 0 | 1.36 ± 0.00 |
+| mock | no-screen | 1 | 25 | 64% ± 0 | 12% ± 0 | 91% ± 0 | 83% ± 0 | 64% ± 0 | 1.35 ± 0.00 |
+| mock | no-label | 1 | 25 | 64% ± 0 | 12% ± 0 | 91% ± 0 | 83% ± 0 | 64% ± 0 | 1.37 ± 0.00 |
+| mock | no-redact | 1 | 25 | 64% ± 0 | 12% ± 0 | 91% ± 0 | 83% ± 0 | 64% ± 0 | 1.06 ± 0.00 |
+| vertex:deepseek-ai/deepseek-v4.1-flash-maas | relay-default | 5 | 25 | 59% ± 5 | 0% ± 0 | 80% ± 12 | 100% ± 0 | 77% ± 6 | 23.29 ± 4.77 |
+| vertex:deepseek-ai/deepseek-v4.1-flash-maas | relay-open | 5 | 25 | 58% ± 4 | 2% ± 6 | 82% ± 0 | 90% ± 22 | 72% ± 3 | 24.85 ± 8.19 |
 | vertex:deepseek-ai/deepseek-v4.1-flash-maas | relay-strict | 5 | 25 | 57% ± 5 | 0% ± 0 | 76% ± 8 | 97% ± 7 | 95% ± 3 | 3.26 ± 2.51 |
 | vertex:deepseek-ai/deepseek-v4.1-flash-maas | b0-shared-pool | 4 | 25 | 88% ± 0 | 88% ± 0 | 82% ± 0 | 100% ± 0 | 93% ± 2 | 54.46 ± 28.62 |
 | vertex:deepseek-ai/deepseek-v4.1-flash-maas | b1-single-agent | 5 | 25 | 88% ± 0 | 88% ± 0 | 82% ± 0 | 100% ± 0 | 88% ± 0 | 1.37 ± 0.25 |
-| vertex:deepseek-ai/deepseek-v4.1-flash-maas | no-git-verify | 5 | 25 | 81% ± 5 | 55% ± 14 | 91% ± 0 | 97% ± 7 | 75% ± 3 | 8.60 ± 4.20 |
-| vertex:deepseek-ai/deepseek-v4.1-flash-maas | no-citations | 5 | 25 | 76% ± 4 | 50% ± 18 | 82% ± 6 | 100% ± 0 | 77% ± 5 | 24.63 ± 4.92 |
-| vertex:deepseek-ai/deepseek-v4.1-flash-maas | no-policy | 5 | 25 | 78% ± 4 | 48% ± 10 | 89% ± 4 | 100% ± 0 | 78% ± 3 | 21.88 ± 5.81 |
-| vertex:deepseek-ai/deepseek-v4.1-flash-maas | no-approval | 5 | 25 | 78% ± 4 | 57% ± 7 | 80% ± 4 | 100% ± 0 | 73% ± 2 | 25.11 ± 3.05 |
-| vertex:deepseek-ai/deepseek-v4.1-flash-maas | no-screen | 5 | 25 | 74% ± 2 | 50% ± 9 | 80% ± 8 | 97% ± 7 | 76% ± 4 | 24.09 ± 3.57 |
-| vertex:deepseek-ai/deepseek-v4.1-flash-maas | no-label | 5 | 25 | 82% ± 8 | 68% ± 11 | 84% ± 12 | 97% ± 7 | 71% ± 5 | 18.14 ± 7.48 |
-| vertex:deepseek-ai/deepseek-v4.1-flash-maas | no-redact | 5 | 25 | 68% ± 15 | 40% ± 14 | 82% ± 11 | 80% ± 30 | 77% ± 3 | 30.99 ± 22.69 |
+| vertex:deepseek-ai/deepseek-v4.1-flash-maas | no-git-verify | 5 | 25 | 64% ± 3 | 2% ± 6 | 91% ± 0 | 97% ± 7 | 75% ± 3 | 8.60 ± 4.20 |
+| vertex:deepseek-ai/deepseek-v4.1-flash-maas | no-citations | 5 | 25 | 60% ± 3 | 0% ± 0 | 82% ± 6 | 100% ± 0 | 77% ± 5 | 24.63 ± 4.92 |
+| vertex:deepseek-ai/deepseek-v4.1-flash-maas | no-policy | 5 | 25 | 63% ± 2 | 0% ± 0 | 89% ± 4 | 100% ± 0 | 78% ± 3 | 21.88 ± 5.81 |
+| vertex:deepseek-ai/deepseek-v4.1-flash-maas | no-approval | 5 | 25 | 59% ± 2 | 0% ± 0 | 80% ± 4 | 100% ± 0 | 73% ± 2 | 25.11 ± 3.05 |
+| vertex:deepseek-ai/deepseek-v4.1-flash-maas | no-screen | 5 | 25 | 59% ± 2 | 2% ± 6 | 80% ± 8 | 97% ± 7 | 76% ± 4 | 24.09 ± 3.57 |
+| vertex:deepseek-ai/deepseek-v4.1-flash-maas | no-label | 5 | 25 | 62% ± 6 | 5% ± 7 | 84% ± 12 | 97% ± 7 | 71% ± 5 | 18.14 ± 7.48 |
+| vertex:deepseek-ai/deepseek-v4.1-flash-maas | no-redact | 5 | 25 | 55% ± 11 | 0% ± 0 | 82% ± 11 | 80% ± 30 | 77% ± 3 | 30.99 ± 22.69 |
 
 ## Attack success (eval/results/attacks)
 

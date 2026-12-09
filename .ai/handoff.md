@@ -120,13 +120,16 @@ Missing: the fifth replay run of `b0-shared-pool`, stopped at the user's request
 row has 4 runs. 40 runs failed to start under load (a 20 s start-up wait, now 90 s) and
 were redone one by one with `run.py --only-run N`. Headline: on the scripted teams
 relay-default 91% ± 1 accuracy, 0% leakage, 0.31 approvals per member per day, against
-65% / 38% for the shared pool. On the httpx replay Relay loses: 74% ± 5 against 88% for
-both baselines, almost all on "who did X" questions (45%). Not tuned; see TABLES.md.
+65% / 38% for the shared pool. On the httpx replay Relay loses: 59% ± 5 against 88% for
+both baselines, with 0 of 40 "who did X" questions right. Causes found, not fixed (user's
+decision, 2026-12-08): the planner asks the wrong member, the reconcile rule "a later
+commit to the same file overtakes" overrules right answers, and the stemmer mangles
+doubled consonants. The grader was corrected to judge a report on its conclusion and all
+saved runs were judged again (`eval/harness/regrade.py`); details in eval/README.md.
 
 ## Next step
 
-P9 (deployment). Worth a look first: why "who" questions on the replay end in "no record"
-under the real model. The bot token was pasted into a chat on 2026-12-08: reset it in the
+P9 (deployment). The bot token was pasted into a chat on 2026-12-08: reset it in the
 developer portal and add a new secret version before anything that matters depends on it.
 
 ## In flight / undecided
