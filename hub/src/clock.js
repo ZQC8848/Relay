@@ -33,6 +33,11 @@ export function createClock({ controllable = false, real = () => Date.now() } = 
       guard();
       offset = 0;
     },
+    // Puts back an offset that an earlier process saved, so a restarted hub is still at the
+    // demo's time. Ignored on a clock that cannot be moved.
+    restore(ms) {
+      if (controllable && Number.isFinite(ms)) offset = ms;
+    },
   };
 }
 

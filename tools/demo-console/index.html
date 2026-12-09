@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Relay console</title>
+<style>
+  :root {
+    --bg: #f6f5f1; --panel: #ffffff; --ink: #1c1b18; --muted: #6d6a62; --line: #e2dfd6;
+    --ok: #2f7d4f; --hold: #b0741a; --stop: #b3372f; --flag: #7a4fb5; --info: #2f6f9f; --off: #b9b5aa;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #151513; --panel: #1e1d1a; --ink: #ecebe6; --muted: #9a968b; --line: #33312c;
+      --ok: #62b884; --hold: #e0a548; --stop: #ea7068; --flag: #b594e6; --info: #73b0dc; --off: #55524a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 -apple-system, "Segoe UI", system-ui, sans-serif; }
+  header { display: flex; align-items: baseline; gap: 20px; padding: 18px 24px 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  h1 { font-size: 15px; font-weight: 650; margin: 0; letter-spacing: .01em; }
+  h1 span { color: var(--muted); font-weight: 400; }
+  #clock { font: 600 26px/1 var(--mono); margin-left: auto; font-variant-numeric: tabular-nums; }
+  #day { color: var(--muted); font-family: var(--mono); }
+  .badge { font: 600 11px/1 var(--mono); padding: 4px 7px; border-radius: 4px; border: 1px solid currentColor; text-transform: uppercase; letter-spacing: .06em; }
+  #mode { color: var(--hold); }
+  #mode.real { color: var(--muted); }
+  #link { color: var(--ok); }
+  #link.down { color: var(--stop); }
+  main { padding: 18px 24px 40px; display: grid; gap: 18px; }
+  #team { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+  .member { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; display: grid; grid-template-columns: auto 1fr auto; gap: 2px 10px; align-items: center; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--off); }
+  .member.on .dot { background: var(--ok); box-shadow: 0 0 0 4px color-mix(in srgb, var(--ok) 22%, transparent); }
+  .member b { font-size: 15px; }
+  .member time { font: 600 17px/1 var(--mono); font-variant-numeric: tabular-nums; }
+  .member small { grid-column: 2 / 4; color: var(--muted); }
+  #counts { display: flex; gap: 8px; flex-wrap: wrap; }
+  .count { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; font-family: var(--mono); font-size: 12px; }
+  .count b { font-size: 15px; margin-right: 6px; }
+  .cols { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+  @media (max-width: 900px) { .cols { grid-template-columns: 1fr; } }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0; padding: 10px 14px; border-bottom: 1px solid var(--line); font-weight: 650; }
+  .list { max-height: 62vh; overflow: auto; }
+  .empty { padding: 22px 14px; color: var(--muted); }
+  .task { padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  .task:last-child, .row:last-child { border-bottom: 0; }
+  .task .who { font-weight: 600; }
+  .task .id, .row .at, .task .at { font-family: var(--mono); color: var(--muted); font-size: 12px; }
+  .steps { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 6px; align-items: center; }
+  .step { font: 500 11.5px/1 var(--mono); padding: 4px 7px; border-radius: 4px; background: color-mix(in srgb, var(--c, var(--muted)) 14%, transparent); color: var(--c, var(--muted)); }
+  .steps i { color: var(--off); font-style: normal; }
+  .row { display: grid; grid-template-columns: 62px 74px 1fr; gap: 10px; padding: 7px 14px; border-bottom: 1px solid var(--line); align-items: baseline; }
+  .row .v { font: 600 11.5px/1 var(--mono); color: var(--c, var(--muted)); text-transform: uppercase; }
+  .row .what b { font-weight: 600; }
+  .row .what span { color: var(--muted); }
+  .fresh { animation: fresh 1.6s ease-out; }
+  @keyframes fresh { from { background: color-mix(in srgb, var(--info) 22%, transparent); } to { background: transparent; } }
+  footer { color: var(--muted); padding: 0 24px 24px; font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Relay console <span id="ws"></span></h1>
+  <span class="badge" id="link">connecting</span>
+  <span class="badge" id="mode">clock</span>
+  <span id="day"></span>
+  <div id="clock">--:--:--</div>
+</header>
+<main>
+  <div id="team"></div>
+  <div id="counts"></div>
+  <div class="cols">
+    <section><h2>Questions through the hub</h2><div class="list" id="tasks"><div class="empty">No question has been asked yet.</div></div></section>
+    <section><h2>Guardrail verdicts and events</h2><div class="list" id="feed"><div class="empty">Nothing has happened yet.</div></div></section>
+  </div>
+</main>
+<footer>Read-only. Shows the hub's audit log, which records who, when, which rule and how large, never what was said. Times are UTC on the hub's clock.</footer>
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
+const COLOR = { allow: 'var(--ok)', auto: 'var(--ok)', grant: 'var(--ok)', granted: 'var(--ok)', deny: 'var(--stop)', denied: 'var(--stop)', refuse: 'var(--stop)',
+  pending: 'var(--hold)', approve: 'var(--hold)', retry: 'var(--hold)', expired: 'var(--hold)', flag: 'var(--flag)', redact: 'var(--flag)' };
+const STATE = { TASK_STATE_SUBMITTED: 'submitted', TASK_STATE_WORKING: 'working', TASK_STATE_COMPLETED: 'answered', TASK_STATE_INPUT_REQUIRED: 'waiting for owner',
+  TASK_STATE_REJECTED: 'declined', TASK_STATE_FAILED: 'failed', TASK_STATE_CANCELED: 'cancelled' };
+const STATE_COLOR = { answered: 'var(--ok)', 'waiting for owner': 'var(--hold)', declined: 'var(--stop)', failed: 'var(--stop)', cancelled: 'var(--muted)', working: 'var(--info)' };
+let names = {}, last = '', hubNow = 0, seenAt = 0, tasks = new Map(), counts = {}, started = false;
+const who = (id) => names[id] || id || '?';
+const hhmmss = (iso) => (iso || '').slice(11, 19);
+
+function describe(e) {
+  const pair = e.from && e.to && e.from !== e.to ? `${who(e.from)} → ${who(e.to)}` : who(e.from || e.to);
+  if (e.type === 'pipeline') return [e.verdict, `${pair}`, e.verdict === 'deny' ? `stopped at ${e.stage}${e.rule ? ': ' + e.rule : ''}` : `passed ${e.passed || e.stage}, ${e.bytes ?? '?'} bytes`];
+  if (e.type === 'policy') return [e.verdict, pair, `disclosure policy: ${e.scope || 'unknown scope'}`];
+  if (e.type === 'approval') return [e.verdict, pair, `owner approval${e.scope ? ' for ' + e.scope : ''}${e.via ? ' via ' + e.via : ''}`];
+  if (e.type === 'ingest') return [e.verdict, who(e.from), `uploaded session ${e.session || ''}: ${e.turns ?? '?'} turns${e.redacted ? ', redacted ' + JSON.stringify(e.redacted) : ''}`];
+  if (e.type === 'post') return [e.verdict || 'post', who(e.from), `broadcast ${e.stage === 'screen' ? 'marked as instruction-like' : ''}${e.rule ? ': ' + e.rule : ''}`];
+  if (e.type === 'task') return [e.verdict || '', pair, e.event === 'state' ? `task ${STATE[e.state] || e.state}` : `task ${e.event}${e.attempt > 1 ? ' (attempt ' + e.attempt + ')' : ''}`];
+  return [e.verdict || '', pair, [e.type, e.event, e.stage, e.rule, e.detail].filter(Boolean).join(' ')];
+}
+
+function addTaskStep(e) {
+  if (!e.taskId) return;
+  let t = tasks.get(e.taskId);
+  if (!t) { t = { id: e.taskId, from: e.from, to: e.to, at: e.at, steps: [], node: null }; tasks.set(e.taskId, t); }
+  let label = null, color;
+  if (e.type === 'task' && e.event === 'created') label = 'asked';
+  else if (e.type === 'task' && e.event === 'dispatched') label = e.attempt > 1 ? `to Liaison (try ${e.attempt})` : 'to Liaison';
+  else if (e.type === 'task' && e.event === 'state') { label = STATE[e.state] || e.state; color = STATE_COLOR[label]; }
+  else if (e.type === 'policy') { label = `policy: ${e.verdict}${e.scope ? ' (' + e.scope + ')' : ''}`; color = COLOR[e.verdict]; }
+  else if (e.type === 'approval') { label = `owner: ${e.verdict}`; color = COLOR[e.verdict]; }
+  else if (e.type === 'task') label = e.event;
+  else label = `${e.type}${e.verdict ? ': ' + e.verdict : ''}`;
+  t.steps.push({ label, color, at: e.at });
+  t.dirty = true;
+}
+
+function renderTasks() {
+  const box = $('tasks');
+  for (const t of tasks.values()) {
+    if (!t.dirty) continue;
+    t.dirty = false;
+    const node = el('div', 'task' + (started ? ' fresh' : ''));
+    const head = el('div');
+    head.append(el('span', 'who', `${who(t.from)} → ${who(t.to)}'s Liaison`), ' ', el('span', 'id', t.id.slice(0, 8)), ' ', el('span', 'at', hhmmss(t.at)));
+    const steps = el('div', 'steps');
+    t.steps.forEach((s, i) => { if (i) steps.append(el('i', '', '›')); const n = el('span', 'step', s.label); if (s.color) n.style.setProperty('--c', s.color); n.title = s.at; steps.append(n); });
+    node.append(head, steps);
+    if (t.node) t.node.replaceWith(node); else { box.querySelector('.empty')?.remove(); box.prepend(node); }
+    t.node = node;
+  }
+}
+
+function renderFeed(events) {
+  const box = $('feed');
+  for (const e of events) {
+    const [verdict, subject, text] = describe(e);
+    const row = el('div', 'row' + (started ? ' fresh' : ''));
+    const v = el('span', 'v', verdict || e.type);
+    if (COLOR[verdict]) v.style.setProperty('--c', COLOR[verdict]);
+    const what = el('div', 'what');
+    what.append(el('b', '', subject), ' ', el('span', '', text));
+    row.append(el('span', 'at', hhmmss(e.at)), v, what);
+    box.querySelector('.empty')?.remove();
+    box.prepend(row);
+    while (box.children.length > 400) box.lastChild.remove();
+    const key = e.type === 'task' ? (e.event === 'created' ? 'questions' : e.event === 'state' && e.state === 'TASK_STATE_COMPLETED' ? 'answered' : null)
+      : e.verdict === 'deny' ? 'denied by the hub' : e.verdict === 'refuse' ? 'refused by policy' : e.type === 'approval' && e.verdict === 'pending' ? 'sent to an owner' : e.verdict === 'flag' ? 'flagged' : null;
+    if (key) counts[key] = (counts[key] || 0) + 1;
+  }
+  const c = $('counts');
+  c.replaceChildren(...['questions', 'answered', 'sent to an owner', 'refused by policy', 'denied by the hub', 'flagged'].map((k) => { const n = el('div', 'count'); n.append(el('b', '', String(counts[k] || 0)), k); return n; }));
+}
+
+function renderTeam(s) {
+  names = Object.fromEntries(s.members.map((m) => [m.id, m.name]));
+  $('ws').textContent = `· ${s.workspace.name} · ${s.hub.replace(/^https?:\/\//, '')}`;
+  $('mode').textContent = s.virtual ? 'demo clock' : 'real time';
+  $('mode').className = 'badge' + (s.virtual ? '' : ' real');
+  $('team').replaceChildren(...s.members.map((m) => {
+    const n = el('div', 'member' + (m.online ? ' on' : ''));
+    n.append(el('span', 'dot'), el('b', '', m.name), el('time', '', m.localTime), el('small', '', `${m.online ? 'at work' : 'off hours'} · ${m.tz} · ${m.hours}${m.liaison ? ' · Liaison' : ' · no Liaison'}`));
+    return n;
+  }));
+}
+
+async function poll() {
+  try {
+    const r = await fetch('/api/state?after=' + last, { cache: 'no-store' });
+    const s = await r.json();
+    if (!r.ok) throw new Error(s.error || r.status);
+    hubNow = Date.parse(s.now); seenAt = performance.now();
+    renderTeam(s);
+    if (s.events.length) { last = s.events[s.events.length - 1].seq; s.events.forEach(addTaskStep); renderFeed(s.events); renderTasks(); }
+    else if (!started) renderFeed([]);
+    started = true;
+    $('link').textContent = 'live'; $('link').className = 'badge';
+  } catch (e) {
+    $('link').textContent = 'hub unreachable'; $('link').className = 'badge down';
+  }
+  setTimeout(poll, 2000);
+}
+setInterval(() => {
+  if (!hubNow) return;
+  const t = new Date(hubNow + performance.now() - seenAt).toISOString();
+  $('clock').textContent = t.slice(11, 19); $('day').textContent = t.slice(0, 10) + ' UTC';
+}, 250);
+poll();
+</script>
+</body>
+</html>

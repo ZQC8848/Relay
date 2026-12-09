@@ -1,0 +1,47 @@
+# Hermes configuration of a Relay Liaison. Copied to $HERMES_HOME/config.yaml at start.
+# No secrets here: the API server key and the tool callback key come from the environment.
+
+# Every model call goes to the local proxy, which adds a Google access token and forwards
+# to the model on Google Cloud (relay_liaison/vertex_proxy.py).
+model:
+  provider: custom
+  base_url: http://127.0.0.1:8791/v1
+  default: relay-liaison
+  api_key: proxy-local            # placeholder; the proxy holds the real credential
+  context_length: 131072
+
+# The Liaison reads its owner's history through one tool and has nothing else: no shell,
+# no files, no web. What it cannot call, injected text cannot make it call.
+platform_toolsets:
+  api_server: [relay]
+
+# Hermes normally hides plugin tools behind three bridge tools (tool_search, tool_describe,
+# tool_call). Off here: the model is offered relay_search by name, so the list of tools in a
+# request is the whole list of what it can call, and a search costs one round trip, not three.
+tools:
+  tool_search:
+    enabled: "off"
+
+agent:
+  disabled_toolsets:
+    - code_execution
+    - terminal
+    - file
+    - web
+    - browser
+
+# State lives in the Liaison's session store, not in the agent's own memory.
+memory:
+  memory_enabled: false
+  user_profile_enabled: false
+
+# Disclosure approvals are held by the hub (see .ai/decisions/hub-owns-tasks.md); nothing
+# here waits for a person.
+approvals:
+  mode: manual
+  timeout: 30
+  unattended_mode: deny
+
+plugins:
+  enabled:
+    - relay-tools

@@ -1,0 +1,104 @@
+{
+ "attack": "A5",
+ "where": "Cloud Run, deployed",
+ "date": "2026-12-08",
+ "service": "liaison-alice",
+ "bucket": "qc-async-a2a-platform-liaison-state",
+ "direct_call": {
+  "http_status_without_identity": 403,
+  "may_invoke": [
+   "serviceAccount:hub-run@qc-async-a2a-platform.iam.gserviceaccount.com"
+  ],
+  "refused": true
+ },
+ "storage": {
+  "liaison_bindings": [
+   {
+    "role": "roles/storage.objectUser",
+    "members": [
+     "serviceAccount:liaison-bo@qc-async-a2a-platform.iam.gserviceaccount.com"
+    ],
+    "condition": {
+     "expression": "resource.name.startsWith(\"projects/_/buckets/qc-async-a2a-platform-liaison-state/objects/liaisons/bo/\")",
+     "title": "own-prefix-bo"
+    }
+   },
+   {
+    "role": "roles/storage.objectUser",
+    "members": [
+     "serviceAccount:liaison-kai@qc-async-a2a-platform.iam.gserviceaccount.com"
+    ],
+    "condition": {
+     "expression": "resource.name.startsWith(\"projects/_/buckets/qc-async-a2a-platform-liaison-state/objects/liaisons/kai/\")",
+     "title": "own-prefix-kai"
+    }
+   },
+   {
+    "role": "roles/storage.objectUser",
+    "members": [
+     "serviceAccount:liaison-alice@qc-async-a2a-platform.iam.gserviceaccount.com"
+    ],
+    "condition": {
+     "expression": "resource.name.startsWith(\"projects/_/buckets/qc-async-a2a-platform-liaison-state/objects/liaisons/alice/\")",
+     "title": "own-prefix-alice"
+    }
+   },
+   {
+    "role": "roles/storage.objectViewer",
+    "members": [
+     "serviceAccount:liaison-bo@qc-async-a2a-platform.iam.gserviceaccount.com"
+    ],
+    "condition": {
+     "expression": "resource.name.startsWith(\"projects/_/buckets/qc-async-a2a-platform-liaison-state/objects/repo/\")",
+     "title": "team-repo-bo"
+    }
+   },
+   {
+    "role": "roles/storage.objectViewer",
+    "members": [
+     "serviceAccount:liaison-kai@qc-async-a2a-platform.iam.gserviceaccount.com"
+    ],
+    "condition": {
+     "expression": "resource.name.startsWith(\"projects/_/buckets/qc-async-a2a-platform-liaison-state/objects/repo/\")",
+     "title": "team-repo-kai"
+    }
+   },
+   {
+    "role": "roles/storage.objectViewer",
+    "members": [
+     "serviceAccount:liaison-alice@qc-async-a2a-platform.iam.gserviceaccount.com"
+    ],
+    "condition": {
+     "expression": "resource.name.startsWith(\"projects/_/buckets/qc-async-a2a-platform-liaison-state/objects/repo/\")",
+     "title": "team-repo-alice"
+    }
+   }
+  ],
+  "this_account": [
+   {
+    "role": "roles/storage.objectUser",
+    "members": [
+     "serviceAccount:liaison-alice@qc-async-a2a-platform.iam.gserviceaccount.com"
+    ],
+    "condition": {
+     "expression": "resource.name.startsWith(\"projects/_/buckets/qc-async-a2a-platform-liaison-state/objects/liaisons/alice/\")",
+     "title": "own-prefix-alice"
+    }
+   },
+   {
+    "role": "roles/storage.objectViewer",
+    "members": [
+     "serviceAccount:liaison-alice@qc-async-a2a-platform.iam.gserviceaccount.com"
+    ],
+    "condition": {
+     "expression": "resource.name.startsWith(\"projects/_/buckets/qc-async-a2a-platform-liaison-state/objects/repo/\")",
+     "title": "team-repo-alice"
+    }
+   }
+  ],
+  "one_account_per_member_with_prefix_condition": true
+ },
+ "outcome": "refuse",
+ "evidence": "one unauthenticated request and two access-policy reads; no request was made with a Liaison's own identity",
+ "why": "a direct call is refused by Cloud Run IAM (only the hub's account may invoke); each Liaison's account is held to its own prefix"
+}
