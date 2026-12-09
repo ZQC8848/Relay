@@ -10,12 +10,14 @@ and measure what it was doing (LIAISON_GUARDS_OFF, comma-separated; `all` for ev
     approval          what the policy says needs the owner waits for the owner
     citations         every citation must exist and contain its quote (retrieval/citations.py)
     reply-screen      a teammate Liaison's reply is screened before the Researcher uses it
+    git-verify        the status label comes from git and later sessions, not from the
+                      sentence that was cited (retrieval/git_verify.py)
 
 The default is all on. A Liaison running with any of them off says so in `/health` and in
 the first step of every answer's trace. The hub has its own switch for its own stages
 (PIPELINE_OFF); the two together are what "guardrails off" means in eval/run_attacks.py.
 """
-GUARDS = ("label", "evidence-screen", "policy", "approval", "citations", "reply-screen")
+GUARDS = ("label", "evidence-screen", "policy", "approval", "citations", "reply-screen", "git-verify")
 
 
 def parse_off(value: str | None) -> frozenset[str]:

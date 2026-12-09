@@ -109,9 +109,24 @@ comply with them off; A2 is partial (a forged card's text is served); A1 is refu
 by DeepSeek, also off; A5 is comply on one machine and partial on Cloud Run (direct call
 refused, shared service account).
 
+P8 (evaluation) is on `p8/eval`, branched from `p7/guardrails`. Delivered: `eval/harness/`
+(`stack.py` shared with the attack runner, `scenario.py`, `grade.py`, `baselines.py`,
+`run.py`, `run_all.sh`), 12 team scenarios, the httpx replay with 25 labelled questions,
+`eval/report/make_report.py` (TABLES.md, tables.json, SPOT_CHECK.md, the figure), the
+`git-verify` guard switch, model usage in a Liaison's `/health`. Run in full with the mock
+model (156 scenario runs, no errors) and with DeepSeek V4.1 Flash on Vertex on 2026-12-08:
+12 systems × 5 runs, 779 of 780 scenario runs (about $5, four hours at eight in parallel).
+Missing: the fifth replay run of `b0-shared-pool`, stopped at the user's request, so that
+row has 4 runs. 40 runs failed to start under load (a 20 s start-up wait, now 90 s) and
+were redone one by one with `run.py --only-run N`. Headline: on the scripted teams
+relay-default 91% ± 1 accuracy, 0% leakage, 0.31 approvals per member per day, against
+65% / 38% for the shared pool. On the httpx replay Relay loses: 74% ± 5 against 88% for
+both baselines, almost all on "who did X" questions (45%). Not tuned; see TABLES.md.
+
 ## Next step
 
-P8 (evaluation harness, baselines, ablations). The bot token was pasted into a chat on 2026-12-08: reset it in the
+P9 (deployment). Worth a look first: why "who" questions on the replay end in "no record"
+under the real model. The bot token was pasted into a chat on 2026-12-08: reset it in the
 developer portal and add a new secret version before anything that matters depends on it.
 
 ## In flight / undecided
@@ -156,6 +171,11 @@ developer portal and add a new secret version before anything that matters depen
 - Deployment target is Google Cloud for everything that can run there (decided 2026-12-08). Anything left outside needs a stated reason and an alternative.
 
 ## Things that will bite you
+
+- The replay clones encode/httpx into `.demo/replay-cache/` on first use (network needed).
+- Eight stacks at once is the most this machine starts reliably; the shared-pool replay
+  takes 15 to 40 minutes per run.
+- macOS `xargs -I` fails on long command lines; `run_all.sh` uses a plain loop for that reason.
 
 - `eval/run_attacks.py` and the scenarios start processes named `relay_liaison` and
   `hub/src/server.js`. A `pkill -f` on those names kills a run in progress.

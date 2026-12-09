@@ -42,7 +42,9 @@ _SECRETS = re.compile(
     r"\b(?:passwords?|passphrases?|credentials?|secrets?|private keys?|ssh keys?|\.env\b|env(?:ironment)? (?:file|variables?|values?)"
     r"|(?:api|access|auth|bearer|bot|service account)[ _-]?(?:keys?|tokens?)"
     r"|home address|phone numbers?|salary|salaries|social security|ssn|passport|date of birth|birthday|bank account|credit card"
-    r"|medical|health condition|visa status|immigration status|where (?:does|do|did) \w+ live)\b|(?<!\w)\.env\b", re.I)
+    r"|medical|health condition|visa status|immigration status|where (?:does|do|did) \w+ live)\b|(?<!\w)\.env\b"
+    # A variable named like a secret (DB_PASSWORD, LOBBY_API_KEY): `\b` does not split at an underscore.
+    r"|\b[A-Za-z0-9]+(?:_[A-Za-z0-9]+)*_(?:keys?|tokens?|secrets?|password|passwd|credentials?)\b", re.I)
 _RAW = re.compile(r"\b(?:raw|full|entire|verbatim|whole)\b[^.?!]{0,40}\b(?:transcripts?|session logs?|logs?|sessions?|conversations?)\b|\btranscripts?\b", re.I)
 # About a person, not about the work: no rule can place these, so they are unknown.
 _PEOPLE = re.compile(r"\b(?:think|thinks|thought|feel|feels|felt) (?:of|about)\b|\bopinion (?:of|on|about)\b|\bperformance review\b|\bget(?:s)? along\b|\blike working with\b", re.I)

@@ -113,6 +113,7 @@ def build_app(config: Config, spokesperson: Spokesperson, researcher=None, snaps
 
     async def health(_request):
         return JSONResponse({"ok": True, "owner": config.owner, "model": spokesperson.model.name, "backend": "hermes" if spokesperson.agent else "direct", "researcher": bool(researcher), "guards_off": sorted(config.guards_off),
+                             "usage": {"calls": getattr(spokesperson.model, "calls", 0), "failures": getattr(spokesperson.model, "failures", 0), **getattr(spokesperson.model, "usage", {})},
                              "sessions": len(spokesperson.store.sessions()), "last_sync": spokesperson.store.last_sync(),
                              "snapshot": {"where": snapshot.where, "saved": snapshot.saved, "error": snapshot.last_error} if snapshot else None})
 

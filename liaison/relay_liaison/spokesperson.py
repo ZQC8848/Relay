@@ -198,7 +198,12 @@ class Spokesperson:
         if problems or not cited:
             return Answer("I found related material but could not tie an answer to a source I can verify.", "unknown", [], as_of, "low", withheld, trace)
 
-        ruling = await verify(question, claim, cited, self.owner, self.store, self.repo, self.model)
+        if "git-verify" in off:
+            # Taken at its word: a cited turn that says it committed counts as landed, and nothing later is looked at.
+            said = any(t and t.get("commits") for c in cited if "session" in c and (t := self.store.turn(c["session"], c["turn"]))) or any("commit" in c for c in cited)
+            ruling = {"status": "landed" if said else "discussed_only", "commits": [], "why": "not checked against git"}
+        else:
+            ruling = await verify(question, claim, cited, self.owner, self.store, self.repo, self.model)
         trace.append({"step": "verify", "status": ruling["status"], "why": ruling["why"]})
         extra, _ = citation_check.check(ruling["commits"] + ([ruling["by"]] if "by" in ruling else []), self.store, self.repo)
         seen = {_key(c) for c in cited}

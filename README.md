@@ -11,7 +11,7 @@ CSCI 599 (Agentic AI, Fall 2026) final capstone. Individual project.
 
 ## Status
 
-Guardrails stage (P7). What runs today:
+Evaluation stage (P8). What runs today:
 
 - the hub from M1 (workspaces, members, broadcasts) plus a clock that tests and demos can
   move, and scheduled presence per member time zone;
@@ -50,9 +50,11 @@ Guardrails stage (P7). What runs today:
 - guardrails that each have a name and a switch, on the hub (`PIPELINE_OFF`) and in every
   Liaison (`LIAISON_GUARDS_OFF`), and a set of five attacks run against the system with
   them on and off ([eval/attacks/](eval/attacks/README.md)).
+- an evaluation harness: 12 scripted teams and a replay of a public repository's history,
+  two baselines and seven ablations, graded by rule, with every table rebuilt from saved
+  runs ([eval/README.md](eval/README.md), [eval/report/TABLES.md](eval/report/TABLES.md)).
 
-Not built yet: the full
-evaluation harness, cloud deployment. Discord approvals have been run with a real bot against the hub on Cloud Run;
+Not built yet: full cloud deployment. Discord approvals have been run with a real bot against the hub on Cloud Run;
 a click from the wrong channel is tested with signed, constructed clicks only. The full design is in [docs/design.html](docs/design.html) (open it in a
 browser).
 
@@ -74,6 +76,8 @@ liaison/.venv/bin/python tools/demo/research_scenario.py   # plan, dispatch, con
 
 liaison/.venv/bin/python tools/demo/memory_scenario.py     # starts its own hub and Liaison: snapshot, restart, handoff, ledger, briefing
 
+eval/harness/run_all.sh mock 1                      # every system over the scripted teams and the history replay
+python3 eval/report/make_report.py                  # rebuild eval/report/TABLES.md from the saved runs
 liaison/.venv/bin/python eval/run_attacks.py        # five attacks, guardrails on and off, five runs each; starts its own processes
 liaison/.venv/bin/python eval/run_attacks.py --table   # the saved results
 liaison/.venv/bin/python eval/run_gold.py           # ten questions with known answers, mock model
